@@ -70,7 +70,10 @@ jobs:
             if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
               continue
             fi
-            state="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.state' 2>/dev/null || echo closed)"
+            if ! state="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.state')"; then
+              echo "Skipping ${ref}: could not look up PR #${pr} state." >&2
+              continue
+            fi
             if [ "$state" = "closed" ]; then
               delete_ref_caches "$ref"
             fi
