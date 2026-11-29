@@ -606,7 +606,7 @@ jobs:
         with:
           path: iOS/SourcePackages
           key: >-
-            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+            spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{
               steps.xcode.outputs.version }}-${{
               hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
             }}
@@ -719,6 +719,7 @@ jobs:
               -scheme pitchperfect \
               -clonedSourcePackagesDirPath SourcePackages
             if check_artifacts; then
+              rm -rf SourcePackages/repositories
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."

@@ -199,22 +199,26 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         return (view as? UIScrollView) ?? firstDescendant(of: view) { $0 is UIScrollView } as? UIScrollView
     }
 
+    private func setStyle(_ style: UIUserInterfaceStyle) {
+        catalogWindow?.overrideUserInterfaceStyle = style
+        ScreenCatalog.flush(catalogWindow)
+    }
+
     // MARK: - Home
 
     func testHome() {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let suffix = style == .dark ? "dark" : "light"
-            mountApp(style: style)
-            shoot("home-empty-\(suffix)")
-            seedFavoritesAndLists()
-            let navigation = mountApp(style: style)
-            shoot("home-populated-\(suffix)")
-            if style == .light {
-                scrollToBottom(firstScrollView(in: navigation.topViewController))
-                shoot("home-populated-bottom-light")
-                clearLists()
-            }
-        }
+        mountApp(style: .light)
+        shoot("home-empty-light")
+        setStyle(.dark)
+        shoot("home-empty-dark")
+        seedFavoritesAndLists()
+        let navigation = mountApp(style: .light)
+        shoot("home-populated-light")
+        setStyle(.dark)
+        shoot("home-populated-dark")
+        setStyle(.light)
+        scrollToBottom(firstScrollView(in: navigation.topViewController))
+        shoot("home-populated-bottom-light")
     }
 
     func testHomeEditingAndPrompts() {
@@ -273,19 +277,18 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
 
     func testBrowse() {
         network(.results(available: 60))
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let suffix = style == .dark ? "dark" : "light"
-            let navigation = mountApp(style: style)
-            let browse = Screens.browse()
-            push(browse, on: navigation)
+        let navigation = mountApp(style: .light)
+        let browse = Screens.browse()
+        push(browse, on: navigation)
+        ScreenCatalog.settleForCapture(0.6, window: catalogWindow)
+        shoot("browse-latest-light", settle: 0.8)
+        setStyle(.dark)
+        shoot("browse-latest-dark", settle: 0.8)
+        setStyle(.light)
+        for (index, page) in ["rating", "downloads", "classic"].enumerated() {
+            Screens.selectBrowsePage(browse, index + 1)
             ScreenCatalog.settleForCapture(0.6, window: catalogWindow)
-            shoot("browse-latest-\(suffix)", settle: 0.8)
-            guard style == .light else { continue }
-            for (index, page) in ["rating", "downloads", "classic"].enumerated() {
-                Screens.selectBrowsePage(browse, index + 1)
-                ScreenCatalog.settleForCapture(0.6, window: catalogWindow)
-                shoot("browse-\(page)-light", settle: 0.8)
-            }
+            shoot("browse-\(page)-light", settle: 0.8)
         }
     }
 
@@ -303,17 +306,16 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
     // MARK: - Search and results
 
     func testSearch() {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let suffix = style == .dark ? "dark" : "light"
-            let navigation = mountApp(style: style)
-            push(Screens.search(), on: navigation)
-            shoot("search-\(suffix)")
-        }
+        var navigation = mountApp(style: .light)
+        push(Screens.search(), on: navigation)
+        shoot("search-light")
+        setStyle(.dark)
+        shoot("search-dark")
         UserDefaults.standard.set(2, forKey: "search.sortBy")
         UserDefaults.standard.set(1, forKey: "search.sheetMusic")
         UserDefaults.standard.set(2, forKey: "search.parts")
         UserDefaults.standard.set(1, forKey: "search.collection")
-        let navigation = mountApp()
+        navigation = mountApp()
         let search = Screens.search()
         push(search, on: navigation)
         Screens.setSearchText(search, "coney")
@@ -322,11 +324,10 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
 
     func testResults() {
         network(.results(available: 60))
-        var navigation = mountApp()
+        var navigation = mountApp(style: .light)
         push(Screens.results(query: "coney"), on: navigation)
         shoot("results-light", settle: 0.8)
-        let dark = mountApp(style: .dark)
-        push(Screens.results(query: "coney"), on: dark)
+        setStyle(.dark)
         shoot("results-dark", settle: 0.8)
 
         network(.empty)
@@ -343,14 +344,13 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
     // MARK: - Settings
 
     func testSettings() {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let suffix = style == .dark ? "dark" : "light"
-            let navigation = mountApp(style: style)
-            push(Screens.settings(), on: navigation)
-            shoot("settings-\(suffix)")
-        }
+        var navigation = mountApp(style: .light)
+        push(Screens.settings(), on: navigation)
+        shoot("settings-light")
+        setStyle(.dark)
+        shoot("settings-dark")
         seedFavoritesAndLists()
-        let navigation = mountApp()
+        navigation = mountApp()
         push(Screens.settings(), on: navigation)
         shoot("settings-with-lists-light")
         scrollToBottom(firstScrollView(in: navigation.topViewController))
@@ -367,14 +367,13 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         push(Screens.teachable(), on: navigation)
         shoot("teachable-empty-light")
         seedFavoritesAndLists()
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            navigation = mountApp(style: style)
-            push(Screens.teachable(), on: navigation)
-            shoot("teachable-\(style == .dark ? "dark" : "light")")
-        }
-        navigation = mountApp()
+        navigation = mountApp(style: .light)
         let teachable = Screens.teachable()
         push(teachable, on: navigation)
+        shoot("teachable-light")
+        setStyle(.dark)
+        shoot("teachable-dark")
+        setStyle(.light)
         teachable.setEditing(true, animated: false)
         ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
         shoot("teachable-editing-light")
@@ -385,14 +384,13 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         var navigation = mountApp()
         push(Screens.list("empty-list-x1"), on: navigation)
         shoot("list-empty-light")
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            navigation = mountApp(style: style)
-            push(Screens.list("afterglow-set-k3f9"), on: navigation)
-            shoot("list-\(style == .dark ? "dark" : "light")")
-        }
-        navigation = mountApp()
+        navigation = mountApp(style: .light)
         let list = Screens.list("afterglow-set-k3f9")
         push(list, on: navigation)
+        shoot("list-light")
+        setStyle(.dark)
+        shoot("list-dark")
+        setStyle(.light)
         list.setEditing(true, animated: false)
         ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
         shoot("list-editing-light")

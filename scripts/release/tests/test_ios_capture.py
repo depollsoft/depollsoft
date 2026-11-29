@@ -99,6 +99,24 @@ class IOSCaptureTests(unittest.TestCase):
                 self.assertIn('-jobs', ci_build)
                 self.assertEqual(ci_build[ci_build.index('-jobs') + 1], '2')
 
+    def test_optional_spm_and_cas_cache_env_overrides_pass_through(self):
+        env = {
+            'CI': 'true',
+            'XCODE_SOURCE_PACKAGES_PATH': '/tmp/SourcePackages',
+            'XCODE_SKIP_PACKAGE_RESOLUTION': 'true',
+            'XCODE_CAS_PATH': '/tmp/.xcode-cas',
+        }
+        with patch.dict('os.environ', env):
+            calls, _ = self.exercise('tagmaster')
+        build_call = next(c for c in calls if 'build-for-testing' in c)
+        self.assertEqual(build_call[build_call.index('-clonedSourcePackagesDirPath') + 1],
+                         '/tmp/SourcePackages')
+        self.assertIn('-disableAutomaticPackageResolution', build_call)
+        self.assertIn('-skipPackagePluginValidation', build_call)
+        self.assertIn('COMPILATION_CACHE_ENABLE_CACHING=YES', build_call)
+        self.assertIn('COMPILATION_CACHE_CAS_PATH=/tmp/.xcode-cas', build_call)
+        self.assertIn('COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES', build_call)
+
     def test_retry_resets_own_device_without_rebuilding(self):
         calls, timings = self.exercise('pitchperfect', retry=True)
         self.assertEqual(sum('build-for-testing' in c for c in calls), 1)

@@ -1,0 +1,39 @@
+name: Clean up closed PR caches
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Delete PR branch caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: write
+    steps:
+      - name: Delete caches for closed pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          ref="refs/pull/${PR_NUMBER}/merge"
+          ids="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/caches?ref=${ref}&per_page=100" \
+            --paginate --jq '.actions_caches[].id')"
+          if [ -z "$ids" ]; then
+            echo "No caches found for ${ref}."
+            exit 0
+          fi
+          deleted=0
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" >/dev/null || true
+            deleted=$((deleted + 1))
+          done <<< "$ids"
+          echo "Deleted ${deleted} cache(s) for ${ref}."

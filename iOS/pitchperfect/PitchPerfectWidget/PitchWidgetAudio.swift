@@ -367,7 +367,7 @@ final class WidgetTonePlayer {
 struct PlayWidgetPitchIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Sound Pitch"
     static let openAppWhenRun = false
-    static let loopDuration = 4.0
+    static var loopDuration = 4.0
 
     @Parameter(title: "Pitch")
     var pitchIndex: Int
