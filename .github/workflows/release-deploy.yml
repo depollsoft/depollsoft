@@ -51,6 +51,70 @@ jobs:
             exit 1
           fi
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+      - name: Show Xcode version
+        id: xcode
+        if: inputs.platform == 'ios' && steps.identity.outputs.done != 'true'
+        run: |
+          xcodebuild -version
+          XCODE_VERSION=$(xcodebuild -version | head -1 | sed 's/Xcode //')
+          echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Restore resolved SPM checkout
+        id: spm_checkout
+        if: inputs.platform == 'ios' && steps.identity.outputs.done != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: >-
+            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+      - name: Verify restored SPM checkout
+        id: spm_ready
+        if: inputs.platform == 'ios' && steps.identity.outputs.done != 'true'
+        working-directory: iOS
+        env:
+          SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
+        run: |
+          ready=false
+          if [ "$SPM_CHECKOUT_HIT" = true ] \
+            && [ -f SourcePackages/workspace-state.json ] \
+            && grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
+            missing=0
+            for artifact in \
+              facebook-ios-sdk/FBSDKCoreKit/FBSDKCoreKit.xcframework \
+              facebook-ios-sdk/FBSDKCoreKit_Basics/FBSDKCoreKit_Basics.xcframework \
+              facebook-ios-sdk/FBAEMKit/FBAEMKit.xcframework \
+              facebook-ios-sdk/FBSDKLoginKit/FBSDKLoginKit.xcframework \
+              firebase-ios-sdk/FirebaseFirestoreInternal/FirebaseFirestoreInternal.xcframework \
+              swift-package-manager-google-mobile-ads/GoogleMobileAds/GoogleMobileAds.xcframework \
+              swift-package-manager-google-user-messaging-platform/UserMessagingPlatform/UserMessagingPlatform.xcframework \
+              grpc-binary/grpc/grpc.xcframework \
+              grpc-binary/grpcpp/grpcpp.xcframework \
+              grpc-binary/openssl_grpc/openssl_grpc.xcframework \
+              abseil-cpp-binary/absl/absl.xcframework; do
+              if [ ! -f "SourcePackages/artifacts/$artifact/Info.plist" ]; then
+                missing=1
+              fi
+            done
+            if [ "$missing" -eq 0 ]; then
+              ready=true
+            fi
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode compilation cache
+        if: inputs.platform == 'ios' && steps.identity.outputs.done != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: >-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-release-ios-${{ inputs.app }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+          restore-keys: |
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-release-ios-${{ inputs.app }}-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-release-ios-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: steps.identity.outputs.done != 'true'
         with:
@@ -112,6 +176,9 @@ jobs:
           ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          XCODE_CAS_PATH: ${{ inputs.platform == 'ios' && format('{0}/iOS/.xcode-cas', github.workspace) || '' }}
+          XCODE_SOURCE_PACKAGES_PATH: ${{ inputs.platform == 'ios' && steps.spm_ready.outputs.ready == 'true' && format('{0}/iOS/SourcePackages', github.workspace) || '' }}
+          XCODE_SKIP_PACKAGE_RESOLUTION: ${{ inputs.platform == 'ios' && steps.spm_ready.outputs.ready == 'true' && 'true' || 'false' }}
         run: bundle exec fastlane "$RELEASE_PLATFORM" deploy_production app:"$RELEASE_APP"
       - name: Publish release record and assets
         if: steps.identity.outputs.done != 'true'

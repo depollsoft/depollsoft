@@ -93,6 +93,37 @@ def check_durations(report, limit):
         raise ValueError(f'Tests exceeded the {limit:g}s budget: {names}')
 
 
+def format_coverage_report(report):
+    """Render a readable target/file table from `xccov view --report --json` output."""
+    targets = report.get('targets', [])
+    name_width = max(
+        [len('Name'), len('Total')]
+        + [len(str(target.get('name', ''))) for target in targets]
+        + [len(f"  {entry.get('name', '')}") for target in targets for entry in target.get('files', [])],
+    )
+    total_cov = float(report.get('lineCoverage', 0.0)) * 100.0
+    total_covered = int(report.get('coveredLines', 0))
+    total_exec = int(report.get('executableLines', 0))
+    rows = [
+        f'{"Name":<{name_width}}  Coverage',
+        f'{"-" * name_width}  --------',
+        f'{"Total":<{name_width}}  {total_cov:6.2f}% ({total_covered}/{total_exec})',
+    ]
+    for target in targets:
+        t_name = str(target.get('name', ''))
+        t_cov = float(target.get('lineCoverage', 0.0)) * 100.0
+        t_covered = int(target.get('coveredLines', 0))
+        t_exec = int(target.get('executableLines', 0))
+        rows.append(f'{t_name:<{name_width}}  {t_cov:6.2f}% ({t_covered}/{t_exec})')
+        for entry in target.get('files', []):
+            f_name = f"  {entry.get('name', '')}"
+            f_cov = float(entry.get('lineCoverage', 0.0)) * 100.0
+            f_covered = int(entry.get('coveredLines', 0))
+            f_exec = int(entry.get('executableLines', 0))
+            rows.append(f'{f_name:<{name_width}}  {f_cov:6.2f}% ({f_covered}/{f_exec})')
+    return '\n'.join(rows) + '\n'
+
+
 def main(schemes):
     failed = False
     for scheme in schemes:
@@ -124,4 +155,10 @@ def main(schemes):
 if __name__ == '__main__':
     if len(sys.argv) < 2:
         raise SystemExit('Provide at least one test scheme')
+    if sys.argv[1] == '--format-coverage':
+        if len(sys.argv) != 4:
+            raise SystemExit('Usage: ios_test_results.py --format-coverage <json> <txt>')
+        data = json.loads(Path(sys.argv[2]).read_text())
+        Path(sys.argv[3]).write_text(format_coverage_report(data))
+        raise SystemExit(0)
     raise SystemExit(main(sys.argv[1:]))

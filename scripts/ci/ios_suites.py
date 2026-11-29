@@ -140,7 +140,8 @@ def main():
     if args.action == 'run':
         return ios_run.run(command(args.suite, args.destination), fail_fast=True,
                            test_timeout=case_timeout(args.suite),
-                           keep_simulator_booted=True)
+                           keep_simulator_booted=True,
+                           startup_probe_seconds=float(os.environ.get('IOS_STARTUP_PROBE_SECONDS', '0')))
     text, errors = summarize(args.directory, json.loads(os.environ['IOS_TEST_MATRIX']))
     Path('ios-ci-comment.md').write_text(text)
     print(text)

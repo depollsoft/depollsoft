@@ -265,6 +265,7 @@ jobs:
         if: "!inputs.extended-ui"
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
+          IOS_STARTUP_PROBE_SECONDS: '60'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -286,7 +287,8 @@ jobs:
           for suite in $IOS_SUITES; do
             if [ -d "$suite-results.xcresult" ]; then
               xcrun xccov view --report --json "$suite-results.xcresult" > "$suite-coverage.json"
-              xcrun xccov view --report "$suite-results.xcresult" > "$suite-coverage.txt"
+              python3 ../scripts/ci/ios_test_results.py --format-coverage \
+                "$suite-coverage.json" "$suite-coverage.txt"
             fi
           done
 
@@ -421,6 +423,7 @@ jobs:
       - name: Run native suites
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
+          IOS_STARTUP_PROBE_SECONDS: '60'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -440,7 +443,8 @@ jobs:
           for suite in $IOS_SUITES; do
             if [ -d "$suite-results.xcresult" ]; then
               xcrun xccov view --report --json "$suite-results.xcresult" > "$suite-coverage.json"
-              xcrun xccov view --report "$suite-results.xcresult" > "$suite-coverage.txt"
+              python3 ../scripts/ci/ios_test_results.py --format-coverage \
+                "$suite-coverage.json" "$suite-coverage.txt"
             fi
           done
       - name: Upload test summaries and diagnostics

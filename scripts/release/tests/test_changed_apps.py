@@ -79,17 +79,22 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(result['android-pitchperfect'], 'false')
         self.assertEqual(result['android-tagmaster'], 'true')
         self.assertEqual(result['android-ci-modules'], 'TagMaster')
+        self.assertEqual(json.loads(result['android-ci-legs']), ['tagmaster'])
         self.assertEqual(result['android-preview-modules'], 'TagMaster')
         empty = outputs(select([]))
-        self.assertEqual((empty['ios'], empty['ios-any'], empty['android-ci-modules']), ('[]', 'false', ''))
+        self.assertEqual((empty['ios'], empty['ios-any'], empty['android-ci-modules'],
+                          empty['android-ci-legs']), ('[]', 'false', '', '[]'))
 
     def test_both_apps_selected_by_owned_files_is_not_shared(self):
         result = outputs(select(['Android/TagMaster/a', 'Android/PitchPerfect/b']))
         self.assertEqual(result['android-shared'], 'false')
         self.assertEqual(result['android-ci-modules'],
                          'PitchPerfect PitchPerfectWear PitchPerfectLicense TagMaster')
+        self.assertEqual(json.loads(result['android-ci-legs']), ['pitchperfect', 'tagmaster'])
         self.assertEqual(result['android-preview-modules'], 'PitchPerfect PitchPerfectWear TagMaster')
         self.assertEqual(outputs(everything())['android-shared'], 'true')
+        self.assertEqual(json.loads(outputs(everything())['android-ci-legs']),
+                         ['pitchperfect', 'tagmaster', 'libraries'])
 
     def test_license_only_changes_compile_the_license_app_in_ci_but_not_previews(self):
         result = outputs(select(['Android/PitchPerfectLicense/src/main/AndroidManifest.xml']))

@@ -108,6 +108,10 @@ def outputs(selection):
             result[f'{platform}-{app}'] = str(app in apps).lower()
     result['android-ci-modules'] = ' '.join(
         module for app in selection['android'] for module in ANDROID_CI_MODULES[app])
+    android_legs = list(selection['android'])
+    if 'android' in selection['shared']:
+        android_legs.append('libraries')
+    result['android-ci-legs'] = json.dumps(android_legs)
     result['android-preview-modules'] = ' '.join(
         module for app in selection['android'] for module in ANDROID_PREVIEW_MODULES[app])
     return result

@@ -3,7 +3,14 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
-from ios_test_results import check_durations, junit, passed_targets, validate, validate_targets
+from ios_test_results import (
+    check_durations,
+    format_coverage_report,
+    junit,
+    passed_targets,
+    validate,
+    validate_targets,
+)
 
 
 class XcodeResultTests(unittest.TestCase):
@@ -72,3 +79,32 @@ class XcodeResultTests(unittest.TestCase):
             ]},
         ]}]}
         self.assertIn('pitchperfectlibTests', validate_targets('pitchperfect', both))
+
+    def test_format_coverage_report_renders_total_targets_and_files(self):
+        report = {
+            'lineCoverage': 0.5,
+            'coveredLines': 50,
+            'executableLines': 100,
+            'targets': [
+                {
+                    'name': 'tagmaster.app',
+                    'lineCoverage': 0.5,
+                    'coveredLines': 50,
+                    'executableLines': 100,
+                    'files': [
+                        {
+                            'name': 'TagListView.swift',
+                            'lineCoverage': 0.75,
+                            'coveredLines': 30,
+                            'executableLines': 40,
+                        },
+                    ],
+                },
+            ],
+        }
+        rendered = format_coverage_report(report)
+        self.assertIn('Total', rendered)
+        self.assertIn('50.00% (50/100)', rendered)
+        self.assertIn('tagmaster.app', rendered)
+        self.assertIn('  TagListView.swift', rendered)
+        self.assertIn('75.00% (30/40)', rendered)

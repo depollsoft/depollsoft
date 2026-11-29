@@ -1,6 +1,7 @@
 # Shared Fastlane production lanes. The caller selects one app and one platform.
 require 'json'
 require 'fileutils'
+require 'shellwords'
 require 'tmpdir'
 require_relative 'play_diagnostics'
 
@@ -109,14 +110,32 @@ platform :ios do
               bundle_identifier: bundle, entitlements_file_path: entitlements,
             )
           end
-          ipa = build_app(
+          xcargs = [
+            "MARKETING_VERSION=#{version.fetch('version')}",
+            "CURRENT_PROJECT_VERSION=#{version.fetch('build')}",
+          ]
+          cas_path = ENV['XCODE_CAS_PATH'].to_s.strip
+          unless cas_path.empty?
+            xcargs.concat([
+              '-jobs 2',
+              'COMPILER_INDEX_STORE_ENABLE=NO',
+              'COMPILATION_CACHE_ENABLE_CACHING=YES',
+              "COMPILATION_CACHE_CAS_PATH=#{Shellwords.escape(cas_path)}",
+              'COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES',
+            ])
+          end
+          source_packages = ENV['XCODE_SOURCE_PACKAGES_PATH'].to_s.strip
+          source_packages = File.join(RELEASE_ROOT, 'build/release/SourcePackages') if source_packages.empty?
+          build_options = {
             workspace: File.join(RELEASE_ROOT, 'iOS/iOS.xcworkspace'), scheme: app,
             export_method: 'app-store', export_team_id: '43AWMS3YJX',
             export_options: {provisioningProfiles: profiles.slice(*identifiers), manageAppVersionAndBuildNumber: false},
-            xcargs: "MARKETING_VERSION=#{version.fetch('version')} CURRENT_PROJECT_VERSION=#{version.fetch('build')}",
-            cloned_source_packages_path: File.join(RELEASE_ROOT, 'build/release/SourcePackages'),
+            xcargs: xcargs.join(' '),
+            cloned_source_packages_path: source_packages,
             output_directory: File.join(RELEASE_ROOT, 'build/release/binaries', app), clean: true,
-          )
+          }
+          build_options[:skip_package_dependencies_resolution] = true if ENV['XCODE_SKIP_PACKAGE_RESOLUTION'] == 'true'
+          ipa = build_app(**build_options)
         end
       ensure
         File.binwrite(File.join(project, 'project.pbxproj'), original)

@@ -200,3 +200,26 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual(status, expected)
         self.assertEqual(boot.call_count, 2)
         shutdown.assert_not_called()
+
+    def test_startup_stall_probe_runs_once_during_silent_launch(self):
+        sys.path.insert(0, str(CI))
+        import ios_run
+        udid = '12345678-1234-1234-1234-123456789ABC'
+        child = (
+            'import time; time.sleep(.35); '
+            'print("Testing started", flush=True); '
+            'print("Test Case \'-[Example testPass]\' passed (0.01 seconds).", flush=True)'
+        )
+        with patch('ios_run.ios_simulator.boot'), \
+             patch('ios_run.ios_simulator.shutdown'), \
+             patch('ios_run.sample_startup_stall') as probe:
+            status = ios_run.run(
+                [sys.executable, '-c', child, f'platform=iOS Simulator,id={udid}'],
+                fail_fast=True,
+                launch_timeout=5,
+                startup_timeout=5,
+                startup_probe_seconds=.15,
+            )
+        self.assertEqual(status, 0)
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0], udid)
