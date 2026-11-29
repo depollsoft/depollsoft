@@ -129,7 +129,7 @@ jobs:
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         with:
           packages: >-
-            platform-tools platforms;android-35 platforms;android-37.0
+            platform-tools platforms;android-35 platforms;android-37.2
             build-tools;36.0.0
 
       - name: Verify Android SDK

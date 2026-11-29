@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +33,14 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
 class FormFeedbackScreenTest : ComposeScreenTest() {
+    /**
+     * Leaves touch mode, as the first press on a hardware keyboard does. The compose rule starts
+     * every test in touch mode, where Tab passes over buttons.
+     */
+    private fun useAKeyboard() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
+
     @Test
     fun dialogsUseMaterialsWindowAnimation() {
         launch(MeActivity::class.java)
@@ -64,6 +73,7 @@ class FormFeedbackScreenTest : ComposeScreenTest() {
 
     @Test
     fun theClearIconShowsOnlyWhileTheFieldIsInUse() {
+        useAKeyboard()
         launch(TagSearchActivity::class.java)
         val clear = app.getString(com.google.android.material.R.string.clear_text_end_icon_content_description)
 
@@ -85,6 +95,7 @@ class FormFeedbackScreenTest : ComposeScreenTest() {
 
     @Test
     fun clearingTheSearchFromTheKeyboardPutsFocusBackInTheField() {
+        useAKeyboard()
         launch(TagSearchActivity::class.java)
         val clear = app.getString(com.google.android.material.R.string.clear_text_end_icon_content_description)
         node("searchTextBox").performTextInput("heart")

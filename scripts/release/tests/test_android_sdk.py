@@ -24,7 +24,7 @@ class InstalledSDKTests(unittest.TestCase):
 
     def test_missing_or_empty_packages_force_installation(self):
         for name in ['licenses/android-sdk-license', 'platform-tools/adb',
-                     'platforms/android-37.0/android.jar', 'build-tools/36.0.0/lib/d8.jar']:
+                     'platforms/android-37.2/android.jar', 'build-tools/36.0.0/lib/d8.jar']:
             with self.subTest(name=name):
                 path = self.root / name
                 data = path.read_bytes()
@@ -58,7 +58,7 @@ class InstalledSDKTests(unittest.TestCase):
         manager.parent.mkdir(parents=True)
         manager.write_bytes(b'fixture')
         manager.chmod(0o755)
-        platform = self.root / 'platforms/android-37.0/android.jar'
+        platform = self.root / 'platforms/android-37.2/android.jar'
         platform.unlink()
         with patch('android_sdk.subprocess.run') as run:
             with self.assertRaisesRegex(RuntimeError, 'incomplete'):
