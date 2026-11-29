@@ -11,6 +11,9 @@
 import SwiftUI
 import UIKit
 
+/// Screens pushed onto the Songs tab's NavigationStack.
+enum SongListDestination: Hashable { case setLists }
+
 @Observable
 @MainActor
 final class SongListModel {
@@ -25,7 +28,20 @@ final class SongListModel {
     /// The song editor sheet, when open.
     var editor: SongEditorRequest?
     var showingAddFrom = false
-    var showingManage = false
+    /// Value-based stack path: avoids SwiftUI's `navigationDestination(isPresented:)`
+    /// update loop on iOS 27 where `UpdateViewDestinationViewModifier` repeatedly
+    /// replaces the destination view during layout.
+    var path: [SongListDestination] = []
+    var showingManage: Bool {
+        get { path.contains(.setLists) }
+        set {
+            if newValue {
+                if !path.contains(.setLists) { path.append(.setLists) }
+            } else {
+                path.removeAll { $0 == .setLists }
+            }
+        }
+    }
     var showingSettings = false
     enum ScrollTarget: Equatable {
         case top
@@ -332,8 +348,10 @@ struct SongListScreen: View {
         .background(SongEditorPresenter(request: model.editor, didClose: model.editorDidClose).frame(width: 0, height: 0))
         .background(AddSongsPresenter(isPresented: $model.showingAddFrom, target: model.currentList)
             .frame(width: 0, height: 0))
-        .navigationDestination(isPresented: $model.showingManage) {
-            SetListsScreen()
+        .navigationDestination(for: SongListDestination.self) { destination in
+            switch destination {
+            case .setLists: SetListsScreen()
+            }
         }
         .setListPrompts(model.prompts)
         .onDisappear { model.stopSoundingRows() }

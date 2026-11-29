@@ -456,7 +456,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         let second = try customList(named: "Afterglow")
         let app = try songsTab()
         app.songs.manageSetLists()
-        settle { app.navigationTitles.contains("Set Lists") }
+        settle { app.navigationTitles.contains("Set Lists") && app.ui.exists(id: "setlist.row.default.current") }
         let ui = app.ui
         XCTAssertEqual(ui.label(id: "setlist.row.default.current"), "My Songs, 2 songs, current")
         XCTAssertTrue(ui.traits(id: "setlist.row.default.current").contains(.selected))
