@@ -409,8 +409,14 @@ final class TMDuoTests: TMBehaviorTestCase {
                           "The adopted picker hangs from the chip on screen")
         }
         let presentation = try XCTUnwrap(second.presentationController)
+        // The stack's chip adopted it, and is laid out before SwiftUI hands it the cleared request.
+        let adopters = descendants(of: window) { ($0 as? TMPresentingAnchor)?.presented === second }
+            .compactMap { $0 as? TMPresentingAnchor }
+        XCTAssertFalse(adopters.isEmpty, "The chip on screen holds the picker")
         second.dismiss(animated: false)
         presentation.delegate?.presentationControllerDidDismiss?(presentation)
+        adopters.forEach { $0.sync() }
+        XCTAssertTrue(adopters.allSatisfy { !$0.wanted && $0.presented == nil }, "Nothing still asks for it")
         spinUntil("the swipe clears the request") { model.pickerSource == nil && picker() == nil }
         open(host)
         spinUntil("the book takes the tag again") { router.expanded && router.hasDetail }

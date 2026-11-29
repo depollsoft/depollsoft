@@ -194,11 +194,11 @@ struct TMListPickerPresenter: UIViewRepresentable {
         anchor.adoptsPresented = true
         anchor.make = { anchor in
             let floating = anchor.traitCollection.tmFloatsPopovers
-            let closer = Closer { [weak anchor] in
-                anchor?.closed()
+            let picker = Host(rootView: TMListPicker(model: TMListPickerModel(tagId: tagId), floating: floating))
+            let closer = Closer { [weak picker] in
+                TMPresentingAnchor.closed(picker)
                 binding.wrappedValue = false
             }
-            let picker = Host(rootView: TMListPicker(model: TMListPickerModel(tagId: tagId), floating: floating))
             picker.closer = closer
             picker.rootView.onDone = { [weak picker] in
                 closer.closed()
