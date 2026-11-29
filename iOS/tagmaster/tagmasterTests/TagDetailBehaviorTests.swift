@@ -454,10 +454,10 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         XCTAssertTrue(driver.exists(label: spoken))
         XCTAssertTrue(driver.exists(label: "Videos open on YouTube inside Tag Master."))
         driver.tap(label: spoken)
-        spinUntil("the browser opens") { detail.presentedViewController != nil }
         func hostsBrowser(_ controller: UIViewController) -> Bool {
             controller is SFSafariViewController || controller.children.contains(where: hostsBrowser)
         }
+        spinUntil("the browser opens") { detail.presentedViewController.map(hostsBrowser) ?? false }
         XCTAssertTrue(hostsBrowser(try XCTUnwrap(detail.presentedViewController)), "YouTube opens in the in-app browser")
         detail.presentedViewController?.dismiss(animated: false)
         ScreenCatalog.settle(0.3)

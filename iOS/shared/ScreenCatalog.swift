@@ -52,6 +52,27 @@ enum ScreenCatalog {
         }
     }
 
+    /// Flushes pending UIKit/CoreAnimation layout and SwiftUI updates without
+    /// waiting out an animation timer.
+    static func flush(_ window: UIWindow? = nil) {
+        window?.rootViewController?.view.updateTraitsIfNeeded()
+        window?.setNeedsLayout()
+        window?.layoutIfNeeded()
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        window?.layoutIfNeeded()
+    }
+
+    /// Waits the full visual settle interval when capturing PNGs, or flushes
+    /// immediately during ordinary non-capture test runs.
+    static func settleForCapture(_ seconds: TimeInterval = 0.35, window: UIWindow? = nil) {
+        if directory != nil {
+            settle(seconds)
+        } else {
+            flush(window)
+        }
+    }
+
     /// Renders `window` as it would appear on screen.
     static func image(of window: UIWindow) -> UIImage {
         window.layoutIfNeeded()
@@ -67,20 +88,30 @@ enum ScreenCatalog {
     @discardableResult
     static func capture(_ name: String, window: UIWindow, settle seconds: TimeInterval = 0.35,
                         file: StaticString = #filePath, line: UInt = #line) -> UIImage {
-        settle(seconds)
-        // A system dialog left on the simulator (an "Open in …?" prompt, say) keeps
-        // the host inactive; UIKit then never finishes presenting alerts, and the
-        // capture silently shows the screen without them.
-        XCTAssertEqual(window.windowScene?.activationState, .foregroundActive,
-                       "The host app is not frontmost; clear the simulator's system dialogs (or reboot it)",
-                       file: file, line: line)
-        let image = image(of: window)
-        XCTAssertGreaterThan(image.size.width, 0, file: file, line: line)
         if let directory {
+            settle(seconds)
+            // A system dialog left on the simulator (an "Open in …?" prompt, say) keeps
+            // the host inactive; UIKit then never finishes presenting alerts, and the
+            // capture silently shows the screen without them.
+            XCTAssertEqual(window.windowScene?.activationState, .foregroundActive,
+                           "The host app is not frontmost; clear the simulator's system dialogs (or reboot it)",
+                           file: file, line: line)
+            let image = image(of: window)
+            XCTAssertGreaterThan(image.size.width, 0, file: file, line: line)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent(name).appendingPathExtension("png")
             XCTAssertNoThrow(try image.pngData()?.write(to: url), file: file, line: line)
+            return image
         }
-        return image
+        // Ordinary test run: flush layout/presentations and verify the host window
+        // is active and sized without paying full-screen drawHierarchy or visual
+        // animation sleeps for pixels that will be discarded.
+        flush(window)
+        XCTAssertEqual(window.windowScene?.activationState, .foregroundActive,
+                       "The host app is not frontmost; clear the simulator's system dialogs (or reboot it)",
+                       file: file, line: line)
+        XCTAssertGreaterThan(window.bounds.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(window.bounds.height, 0, file: file, line: line)
+        return UIImage()
     }
 }

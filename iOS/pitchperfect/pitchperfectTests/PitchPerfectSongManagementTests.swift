@@ -257,7 +257,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         XCTAssertEqual(app.ui.label(id: "songs.empty.add"), "Add a song")
         XCTAssertFalse(app.ui.exists(id: "songs.empty.addFrom"), "no other list has songs to add")
         app.ui.tap(id: "songs.empty.add")
-        settle { app.topPresented !== app.host }
+        settle { app.topPresented !== app.host && app.sheet.exists(label: "Song title") }
         XCTAssertTrue(app.sheet.exists(label: "Song title"), "it opens the song editor")
         app.sheet.tap(id: "xmark")
         settle { app.topPresented === app.host }

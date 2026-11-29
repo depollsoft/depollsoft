@@ -211,7 +211,6 @@ def build_private_app(
                 skip_package_dependencies_resolution: true,
                 output_directory: File.join(IOS_ROOT, "build"),
                 output_name: output_name,
-                clean: true,
               )
             end
 

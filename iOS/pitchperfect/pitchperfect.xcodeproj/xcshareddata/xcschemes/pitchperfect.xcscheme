@@ -14,20 +14,6 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "073B9AF717CF0FC436BF1683C2646284"
-               BuildableName = "Pods_pitchperfect.framework"
-               BlueprintName = "Pods-pitchperfect"
-               ReferencedContainer = "container:../Pods/Pods.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "YES"
-            buildForProfiling = "YES"
-            buildForArchiving = "YES"
-            buildForAnalyzing = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
                BlueprintIdentifier = "63DC3732151E9263007C46DB"
                BuildableName = "libdepolllib.a"
                BlueprintName = "depolllib"
@@ -69,7 +55,7 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES"
-      codeCoverageEnabled = "YES">
+      onlyGenerateCoverageForSpecifiedTargets = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
@@ -79,6 +65,29 @@
             ReferencedContainer = "container:pitchperfect.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
+      <CodeCoverageTargets>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC369C151E8FFF007C46DB"
+            BuildableName = "pitchperfect.app"
+            BlueprintName = "pitchperfect"
+            ReferencedContainer = "container:pitchperfect.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC36EE151E9079007C46DB"
+            BuildableName = "libpitchperfectlib.a"
+            BlueprintName = "pitchperfectlib"
+            ReferencedContainer = "container:pitchperfectlib/pitchperfectlib.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC3732151E9263007C46DB"
+            BuildableName = "libdepolllib.a"
+            BlueprintName = "depolllib"
+            ReferencedContainer = "container:../depolllib/depolllib.xcodeproj">
+         </BuildableReference>
+      </CodeCoverageTargets>
       <Testables>
          <TestableReference
             skipped = "NO">
@@ -88,6 +97,16 @@
                BuildableName = "pitchperfectTests.xctest"
                BlueprintName = "pitchperfectTests"
                ReferencedContainer = "container:pitchperfect.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "63DC36FE151E9079007C46DB"
+               BuildableName = "pitchperfectlibTests.xctest"
+               BlueprintName = "pitchperfectlibTests"
+               ReferencedContainer = "container:pitchperfectlib/pitchperfectlib.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>

@@ -14,20 +14,6 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "7A7A947B227A37E81CFD3E1CB94BA687"
-               BuildableName = "Pods_tagmaster.framework"
-               BlueprintName = "Pods-tagmaster"
-               ReferencedContainer = "container:../Pods/Pods.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "YES"
-            buildForProfiling = "YES"
-            buildForArchiving = "YES"
-            buildForAnalyzing = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
                BlueprintIdentifier = "63DC3732151E9263007C46DB"
                BuildableName = "libdepolllib.a"
                BlueprintName = "depolllib"
@@ -70,7 +56,8 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES">
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
@@ -80,6 +67,29 @@
             ReferencedContainer = "container:tagmaster.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
+      <CodeCoverageTargets>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63712EEA15130B21007997CC"
+            BuildableName = "tagmaster.app"
+            BlueprintName = "tagmaster"
+            ReferencedContainer = "container:tagmaster.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC3732151E9263007C46DB"
+            BuildableName = "libdepolllib.a"
+            BlueprintName = "depolllib"
+            ReferencedContainer = "container:../depolllib/depolllib.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC36EE151E9079007C46DB"
+            BuildableName = "libpitchperfectlib.a"
+            BlueprintName = "pitchperfectlib"
+            ReferencedContainer = "container:../pitchperfect/pitchperfectlib/pitchperfectlib.xcodeproj">
+         </BuildableReference>
+      </CodeCoverageTargets>
       <Testables>
          <TestableReference
             skipped = "NO">
@@ -89,15 +99,6 @@
                BuildableName = "tagmasterTests.xctest"
                BlueprintName = "tagmasterTests"
                ReferencedContainer = "container:tagmaster.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-         <TestableReference skipped="NO">
-            <BuildableReference
-               BuildableIdentifier="primary"
-               BlueprintIdentifier="BCF38A4E6382FE15E8CEB195"
-               BuildableName="tagmasterUITests.xctest"
-               BlueprintName="tagmasterUITests"
-               ReferencedContainer="container:tagmaster.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>

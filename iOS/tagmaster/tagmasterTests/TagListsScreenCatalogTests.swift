@@ -111,7 +111,7 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
     private func tearDownCatalogWindow() {
         if let root = catalogWindow?.rootViewController {
             root.presentedViewController?.dismiss(animated: false)
-            ScreenCatalog.settle(0.1)
+            ScreenCatalog.settleForCapture(0.1, window: catalogWindow)
         }
         catalogWindow?.isHidden = true
         catalogWindow?.rootViewController = nil
@@ -139,14 +139,14 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         catalogWindow = window
         let app = TMCatalogApp(router: router, window: window)
         Screens.current = app
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: window)
         return app
     }
 
     private func push(_ screen: TMCatalogScreen, on app: TMCatalogApp) {
         app.router.show(screen.destination)
         screen.model = app.router.path.last?.screen
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: app.window)
     }
 
     private func shoot(_ name: String, settle: TimeInterval = 0.5) {
@@ -181,7 +181,7 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
                              scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             let height = scroll.contentSize.height
             scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
-            ScreenCatalog.settle(0.2)
+            ScreenCatalog.settleForCapture(0.2, window: catalogWindow)
             if scroll.contentSize.height == height && abs(scroll.contentOffset.y - bottom) < 0.5 { break }
         }
     }
@@ -213,40 +213,40 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         seedFavoritesAndLists()
         let navigation = mountApp()
         Screens.setHomeEditing(navigation.topViewController!, true)
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         shoot("home-editing-light")
         Screens.setHomeEditing(navigation.topViewController!, false)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
 
         Screens.openTag(navigation.topViewController!)
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         shoot("home-open-tag-alert-light")
         navigation.topViewController?.dismiss(animated: false)
         Screens.homeModel(navigation.topViewController!).openTagPrompt = nil
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
 
         let model = Screens.homeModel(navigation.topViewController!)
         model.newList()
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         shoot("home-new-list-alert-light")
         navigation.topViewController?.dismiss(animated: false)
         model.namePrompt = nil
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
 
         model.rename("afterglow-set-k3f9")
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         if let field = (navigation.topViewController?.presentedViewController as? UIAlertController)?.textFields?.first {
             field.text = "Chorus warmups"
             field.sendActions(for: .editingChanged)
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
         }
         shoot("home-rename-list-duplicate-alert-light")
         navigation.topViewController?.dismiss(animated: false)
         model.namePrompt = nil
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
 
         model.confirmDelete("afterglow-set-k3f9")
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         shoot("home-delete-list-alert-light")
     }
 
@@ -270,12 +270,12 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
             let navigation = mountApp(style: style)
             let browse = Screens.browse()
             push(browse, on: navigation)
-            ScreenCatalog.settle(0.6)
+            ScreenCatalog.settleForCapture(0.6, window: catalogWindow)
             shoot("browse-latest-\(suffix)", settle: 0.8)
             guard style == .light else { continue }
             for (index, page) in ["rating", "downloads", "classic"].enumerated() {
                 Screens.selectBrowsePage(browse, index + 1)
-                ScreenCatalog.settle(0.6)
+                ScreenCatalog.settleForCapture(0.6, window: catalogWindow)
                 shoot("browse-\(page)-light", settle: 0.8)
             }
         }
@@ -348,7 +348,7 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         scrollToBottom(firstScrollView(in: navigation.topViewController))
         shoot("settings-bottom-light")
         Screens.clearFavorites(navigation.topViewController!)
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.settleForCapture(0.4, window: catalogWindow)
         shoot("settings-clear-favorites-alert-light")
     }
 
@@ -368,7 +368,7 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         let teachable = Screens.teachable()
         push(teachable, on: navigation)
         teachable.setEditing(true, animated: false)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
         shoot("teachable-editing-light")
     }
 
@@ -386,7 +386,7 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         let list = Screens.list("afterglow-set-k3f9")
         push(list, on: navigation)
         list.setEditing(true, animated: false)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: catalogWindow)
         shoot("list-editing-light")
     }
 }
