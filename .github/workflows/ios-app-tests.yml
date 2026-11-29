@@ -188,7 +188,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/depollsoft-sim-template
-          key: sim-template-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
+          key: sim-template-v3-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
 
       - name: Prepare iOS Simulator
         id: build_simulator

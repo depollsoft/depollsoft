@@ -165,10 +165,19 @@ QUIET_SIMULATOR_DAEMONS = (
     'com.apple.intelligencecontextd',
     'com.apple.calaccessd',
     'com.apple.spotlightknowledged',
+    'com.apple.spotlightknowledged.updater',
+    'com.apple.corespotlightservice',
     'com.apple.photoanalysisd',
     'com.apple.mediaanalysisd',
     'com.apple.suggestd',
     'com.apple.siriinferenced',
+    'com.apple.fitnesscoachingd',
+    'com.apple.fitnessintelligenced',
+    'com.apple.triald',
+    'com.apple.linkd',
+    'com.apple.amsengagementd',
+    'com.apple.appstored',
+    'com.apple.swcd',
 )
 
 
@@ -179,9 +188,15 @@ def quiet_background_daemons(udid):
     # synchronous `launchctl bootout`, which regularly blocks past timeout on iOS 27.
     script = 'for s in "$@"; do launchctl disable "system/$s" 2>/dev/null || true; done'
     try:
+        started = time.monotonic()
         subprocess.run(
             [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=30,
+        )
+        print(
+            f'Disabled {len(QUIET_SIMULATOR_DAEMONS)} noisy simulator daemons in '
+            f'{time.monotonic() - started:.1f}s',
+            flush=True,
         )
     except (subprocess.SubprocessError, OSError) as error:
         print(f'Simulator background daemon quieting skipped: {error}', flush=True)
