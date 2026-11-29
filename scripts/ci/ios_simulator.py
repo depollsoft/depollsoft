@@ -179,11 +179,11 @@ def boot(udid):
         print(result.stderr, file=sys.stderr, flush=True)
 
 
-def shutdown(udid):
+def shutdown(udid, timeout=30):
     xcrun = os.environ.get('XCRUN', 'xcrun')
     print(f'Shutting down test simulator {udid}', flush=True)
     result = subprocess.run([xcrun, 'simctl', 'shutdown', udid],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=timeout)
     if result.returncode and 'current state: Shutdown' not in result.stderr:
         print(result.stderr, flush=True)
         result.check_returncode()
@@ -416,27 +416,29 @@ def prepare_from_template(template_dir):
     try:
         print(f'Seeding pre-booted simulator template {udid} ({model}, {runtime_build})', flush=True)
         boot(udid)
-        settle = int(os.environ.get('IOS_TEMPLATE_SETTLE_SECONDS', '10'))
+        settle = int(os.environ.get('IOS_TEMPLATE_SETTLE_SECONDS', '15'))
         if settle > 0:
             time.sleep(settle)
-        shutdown(udid)
-        _wait_for_device(udid, predicate=lambda d: d.get('state') == 'Shutdown', timeout=30)
-
-        src = devices_root / udid
-        if (src / 'device.plist').is_file():
-            if template_path.exists():
-                shutil.rmtree(template_path)
-            template_path.mkdir(parents=True, exist_ok=True)
-            _copy_device_dir(src, template_path / udid)
-            (template_path / 'template.json').write_text(json.dumps({
-                'udid': udid,
-                'runtime': runtime,
-                'runtime_build': runtime_build,
-                'device_type': model,
-            }))
-            print(f'Staged clean shutdown simulator template at {template_path}', flush=True)
-        else:
-            print(f'Warning: simulator directory {src} not found; skipping template staging.', flush=True)
+        try:
+            shutdown(udid, timeout=180)
+            stopped = _wait_for_device(udid, predicate=lambda d: d.get('state') == 'Shutdown', timeout=60)
+            src = devices_root / udid
+            if stopped is not None and (src / 'device.plist').is_file():
+                if template_path.exists():
+                    shutil.rmtree(template_path)
+                template_path.mkdir(parents=True, exist_ok=True)
+                _copy_device_dir(src, template_path / udid)
+                (template_path / 'template.json').write_text(json.dumps({
+                    'udid': udid,
+                    'runtime': runtime,
+                    'runtime_build': runtime_build,
+                    'device_type': model,
+                }))
+                print(f'Staged clean shutdown simulator template at {template_path}', flush=True)
+            else:
+                print(f'Warning: simulator {udid} did not settle cleanly to Shutdown; skipping template staging.', flush=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f'Warning: could not stage simulator template ({error}); continuing without caching.', flush=True)
 
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
             stream.write(

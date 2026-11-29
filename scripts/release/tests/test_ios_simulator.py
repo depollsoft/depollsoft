@@ -424,7 +424,7 @@ class SimulatorCleanupTests(unittest.TestCase):
 
             create_mock.assert_called_once()
             boot_mock.assert_called_once_with(seeded_udid)
-            shutdown_mock.assert_called_once_with(seeded_udid)
+            shutdown_mock.assert_called_once_with(seeded_udid, timeout=180)
             self.assertTrue((template_dir / seeded_udid / 'device.plist').is_file())
             meta = json.loads((template_dir / 'template.json').read_text())
             self.assertEqual(meta['udid'], seeded_udid)
