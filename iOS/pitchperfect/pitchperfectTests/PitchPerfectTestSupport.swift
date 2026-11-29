@@ -114,7 +114,13 @@ final class HostedApp {
     /// their accessibility elements) only as they come on screen, and on a
     /// small phone Settings' last rows start below the fold.
     func scrollSheetToBottom() {
-        guard let list = descendants(of: UICollectionView.self, in: topPresented.view).last(where: { $0.window != nil }) else { return }
+        let deadline = Date().addingTimeInterval(2.0)
+        var found: UICollectionView?
+        while found == nil && Date() < deadline {
+            found = descendants(of: UICollectionView.self, in: topPresented.view).last(where: { $0.window != nil })
+            if found == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        guard let list = found else { return }
         for _ in 0..<8 {
             list.layoutIfNeeded()
             let bottom = max(-list.adjustedContentInset.top,
