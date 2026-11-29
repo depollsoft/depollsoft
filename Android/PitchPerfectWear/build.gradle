@@ -8,7 +8,7 @@ android {
         compose = true
     }
     namespace = 'depollsoft.pitchperfect'
-    compileSdk 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     signingConfigs {
         preview {
@@ -76,7 +76,7 @@ dependencies {
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.activity:activity-compose:1.13.0'
-    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
     debugImplementation 'androidx.compose.ui:ui-tooling'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
     testImplementation platform(compose_bom)

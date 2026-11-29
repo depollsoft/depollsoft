@@ -71,7 +71,7 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         if: inputs.platform == 'android' && steps.identity.outputs.done != 'true'
         with:
-          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-37.2 build-tools;36.0.0'
       - name: Isolate Ruby gems
         if: inputs.platform == 'android' && steps.identity.outputs.done != 'true'
         run: |
@@ -80,7 +80,7 @@ jobs:
           echo "GEM_PATH=$RUNNER_TEMP/ruby-gems" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/ruby-gems/bin" >> "$GITHUB_PATH"
 
-      - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         if: steps.identity.outputs.done != 'true'
         with:
           ruby-version: '3.3'

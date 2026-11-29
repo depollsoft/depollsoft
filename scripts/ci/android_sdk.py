@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 
-BUILD_PACKAGES = ['platform-tools', 'platforms;android-35', 'platforms;android-37.0',
+BUILD_PACKAGES = ['platform-tools', 'platforms;android-35', 'platforms;android-37.2',
                   'build-tools;36.0.0']
 
 
