@@ -226,6 +226,9 @@ struct TMShareSheet: UIViewRepresentable {
         }
         let items = items
         anchor.alreadyUp = { $0 is TMShareSheetController }
+        // One already up for this control (opened from its copy in the shell the window
+        // had before) is this control's now, so closing it clears this copy's request too.
+        anchor.adoptsPresented = true
         anchor.make = { anchor in
             let controller = TMShareSheet.makeController(items)
             (controller as? UIActivityViewController)?.completionWithItemsHandler = { [weak controller] _, _, _, _ in
