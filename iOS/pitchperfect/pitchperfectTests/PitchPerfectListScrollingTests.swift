@@ -218,7 +218,15 @@ final class PitchPerfectListScrollingTests: PitchPerfectTestCase {
                 let app = try settingsRevealing("settings.sound", layout)
                 app.sheet.tap(id: "settings.sound")
                 var list: UIScrollView?
-                settle { list = self.visibleList(app); return app.navigationTitles.contains("Sound") && app.sheet.exists(id: "sound.\(sound)") }
+                // Wait for SoundPickerScreen's initial scrollTo(anchor: .center) to finish:
+                // on a small phone a row peeking into the bottom edge exists before the scroll runs.
+                settle {
+                    guard app.navigationTitles.contains("Sound"),
+                          let currentList = self.visibleList(app),
+                          let row = app.sheet.element(id: "sound.\(sound)") else { return false }
+                    list = currentList
+                    return self.visibleRect(of: currentList).insetBy(dx: -2, dy: -2).contains(row.accessibilityFrame)
+                }
                 let sounds = try XCTUnwrap(list, "\(sound), \(layout)")
                 assertFullyVisible(app.sheet.element(id: "sound.\(sound)"), in: sounds, "\(sound), \(layout)")
                 XCTAssertTrue(app.sheet.isSelected(id: "sound.\(sound)"), "\(sound), \(layout)")
