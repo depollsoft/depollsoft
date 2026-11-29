@@ -27,29 +27,6 @@ def _summarize_sample(sample_text, max_lines=30):
     return '\n'.join(lines[:max_lines])
 
 
-def _top_cpu_summary(limit=5):
-    """Return a compact one-line summary of the busiest processes for stall heartbeats."""
-    try:
-        ps_out = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=5)
-    except (subprocess.SubprocessError, OSError):
-        return ''
-    rows = []
-    for line in ps_out.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        try:
-            cpu = float(parts[0])
-        except ValueError:
-            continue
-        if cpu >= 1.0:
-            rows.append((cpu, Path(parts[1]).name))
-    rows.sort(key=lambda item: item[0], reverse=True)
-    if not rows:
-        return ''
-    return '; top CPU: ' + ', '.join(f'{name} {cpu:.0f}%' for cpu, name in rows[:limit])
-
-
 def sample_startup_stall(simulator, command_pid, elapsed):
     """Capture a lightweight 1s snapshot when xcodebuild stays silent before Testing started."""
     try:
@@ -245,8 +222,7 @@ def run(command, *,
                         stop(f'XCTest produced no output for {quiet_limit:g}s.')
                     elif not first_test_seen and now - last_notice >= 30:
                         phase = 'pre-Testing-started' if testing_started is None else 'post-Testing-started'
-                        cpu_info = _top_cpu_summary()
-                        print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed, {phase}{cpu_info})', flush=True)
+                        print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed, {phase})', flush=True)
                         last_notice = now
         return 1 if stopping is not None else child.wait(timeout=shutdown_timeout)
     finally:

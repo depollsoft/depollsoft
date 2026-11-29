@@ -269,7 +269,6 @@ jobs:
         if: "!inputs.extended-ui"
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
-          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
