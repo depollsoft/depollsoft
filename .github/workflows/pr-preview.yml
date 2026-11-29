@@ -360,6 +360,20 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-
 
+      # Xcode 27 native LLVM CAS compilation cache for Release device archives.
+      # Separate from ios-app-tests.yml (debug-sim) so Release -O WMO objects
+      # never collide with Debug simulator objects; keyed strictly on Xcode +
+      # app + Package.resolved so warm hits are immutable.
+      - name: Cache Xcode compilation cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: >-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-release-ios-${{ matrix.app }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+
       - name: Resolve SPM dependencies
         working-directory: iOS
         env:
@@ -544,7 +558,10 @@ jobs:
                 -destination 'generic/platform=iOS' \
                 -archivePath "$archive" \
                 CODE_SIGNING_ALLOWED=NO \
-                COMPILER_INDEX_STORE_ENABLE=NO 2>&1 |
+                COMPILER_INDEX_STORE_ENABLE=NO \
+                COMPILATION_CACHE_ENABLE_CACHING=YES \
+                COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+                COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES 2>&1 |
                   tee "$raw_log"; then
                 break
               fi
@@ -555,9 +572,10 @@ jobs:
                 echo "Archiving $scheme failed twice." >&2
                 exit 65
               fi
-              echo "Archiving $scheme failed; retrying from a clean DerivedData."
-              rm -rf "$derived_data"
+              echo "Archiving $scheme failed; retrying from a clean DerivedData and CAS."
+              rm -rf "$derived_data" "$PWD/.xcode-cas"
             done
+            du -sh "$PWD/.xcode-cas" 2>/dev/null || true
             ditto -c -k --sequesterRsrc --keepParent \
               "$archive" "$artifact_dir/$2.xcarchive.zip"
             rm -rf "$archive"

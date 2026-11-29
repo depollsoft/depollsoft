@@ -26,6 +26,7 @@ CloudCode/**/config/global.json
 # iOS dependencies and build outputs
 iOS/Pods/
 iOS/build/
+iOS/.xcode-cas/
 
 # Generated release media and local capture tools
 /build/release/

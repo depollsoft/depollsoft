@@ -25,8 +25,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       # The image's simulator runtime; it has no iOS 27.1 (iPhone Duo) runtime.
+      # Leave IOS_SIMULATOR_DEVICE unset so ios_simulator.py can reuse a stock
+      # compact Shutdown iPhone (e.g. iPhone 17e) on ephemeral GitHub-hosted VMs
+      # instead of running simctl create for iPhone SE 3rd gen (not pre-installed
+      # on xcode-27). Tests that check 375x667 layout size their own windows.
       IOS_SIMULATOR_VERSION: '27.0'
-      IOS_SIMULATOR_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
       IOS_APP: ${{ inputs.app }}
       IOS_SUITES: ${{ inputs.app }}
       IOS_MAX_TEST_SECONDS: '30'
@@ -95,6 +98,16 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-
 
+      # Xcode 27 native LLVM CAS compilation cache: caches compiled SPM targets,
+      # explicit Clang PCMs, and unchanged first-party objects while staying
+      # 100% on standard SPM. Keyed strictly on Xcode + build mode + app +
+      # Package.resolved so warm hits are immutable.
+      - name: Cache Xcode compilation cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-${{ inputs.app }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
       - name: Resolve SPM dependencies
         env:
           SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
@@ -153,13 +166,13 @@ jobs:
           exit 1
 
       # A concrete destination makes Xcode include coverage metadata. On regular
-      # PR/main runs (!extended-ui), we reuse this exact owned simulator and VM
-      # to run the unit tests right after building, avoiding a second macOS
-      # runner allocation, tar/artifact transfer, and cold xcodebuild launch.
+      # PR/main runs (!extended-ui), we reuse this exact simulator and VM to run
+      # the unit tests right after building, avoiding a second macOS runner
+      # allocation, tar/artifact transfer, and cold xcodebuild launch.
       # Do NOT overlap `simctl bootstatus -b` with `build-for-testing`: live
       # xcode-27 runs showed concurrent iOS 27 simulator Data Migration stalls
       # CoreSimulator/xcodebuild by 6-10 minutes.
-      - name: Create owned iOS Simulator
+      - name: Prepare iOS Simulator
         id: build_simulator
         run: python3 ../scripts/ci/ios_simulator.py
 
@@ -179,7 +192,11 @@ jobs:
             -scheme "$IOS_APP" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
-            COMPILER_INDEX_STORE_ENABLE=NO
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
+          du -sh "$PWD/.xcode-cas" 2>/dev/null || true
 
       # The behavioural XCUITest suites were migrated to in-process XCTest
       # unit tests (pitchperfectTests / tagmasterTests), which run on every
@@ -206,7 +223,11 @@ jobs:
             -scheme "${IOS_APP}UITests" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
-            COMPILER_INDEX_STORE_ENABLE=NO
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
+          du -sh "$PWD/.xcode-cas" 2>/dev/null || true
 
       - name: Select independent test suites
         id: matrix
@@ -302,12 +323,18 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Delete owned iOS Simulator
+      - name: Clean up iOS Simulator
         if: always() && steps.build_simulator.outputs.udid != ''
         timeout-minutes: 2
         env:
           SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
-        run: python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          SIMULATOR_CREATED: ${{ steps.build_simulator.outputs.created }}
+        run: |
+          if [ "$SIMULATOR_CREATED" = true ]; then
+            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          else
+            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
+          fi
 
   suites:
     name: iOS tests (${{ matrix.job }})
@@ -324,8 +351,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       # The image's simulator runtime; it has no iOS 27.1 (iPhone Duo) runtime.
+      # Leave IOS_SIMULATOR_DEVICE unset so ios_simulator.py can reuse a stock
+      # compact Shutdown iPhone (e.g. iPhone 17e) on ephemeral GitHub-hosted VMs
+      # instead of running simctl create for iPhone SE 3rd gen (not pre-installed
+      # on xcode-27). Tests that check 375x667 layout size their own windows.
       IOS_SIMULATOR_VERSION: '27.0'
-      IOS_SIMULATOR_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
       IOS_MAX_TEST_SECONDS: ${{ matrix.timeout }}
       # Space-separated suites that share this runner (scripts/ci/ios_suites.py JOBS).
       IOS_SUITES: ${{ matrix.suites }}
@@ -346,7 +376,7 @@ jobs:
           diff -u xcode-version.txt <(xcodebuild -version)
           mkdir -p DerivedData/Build
           tar -xzf ios-test-products.tar.gz -C DerivedData/Build
-      - name: Create owned iOS Simulator
+      - name: Prepare iOS Simulator
         id: simulator
         run: python3 ../scripts/ci/ios_simulator.py
       - name: Run native suites
@@ -402,9 +432,15 @@ jobs:
           name: ios-xcresults-${{ matrix.job }}
           path: iOS/*-xcresults.tgz
           retention-days: 7
-      - name: Delete owned iOS Simulator
+      - name: Clean up iOS Simulator
         if: always() && steps.simulator.outputs.udid != ''
         timeout-minutes: 2
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-        run: python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          SIMULATOR_CREATED: ${{ steps.simulator.outputs.created }}
+        run: |
+          if [ "$SIMULATOR_CREATED" = true ]; then
+            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          else
+            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
+          fi

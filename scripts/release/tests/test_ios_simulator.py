@@ -8,7 +8,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
-from ios_simulator import boot, shutdown, delete, clean_abandoned, owner_identity, has_live_owner, process_identity, main
+from ios_simulator import (
+    boot, shutdown, delete, clean_abandoned, owner_identity, has_live_owner,
+    process_identity, main, cli, device_rank, is_reusable_device,
+)
 
 
 class SimulatorCleanupTests(unittest.TestCase):
@@ -21,13 +24,16 @@ class SimulatorCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'output'
             with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '26.5',
-                    'IOS_SIMULATOR_DEVICE': model, 'GITHUB_OUTPUT': str(output)}), \
+                    'IOS_SIMULATOR_DEVICE': model, 'RUNNER_ENVIRONMENT': '',
+                    'GITHUB_OUTPUT': str(output)}), \
                     patch('ios_simulator.subprocess.check_output', side_effect=['26.5', json.dumps(existing)]), \
                     patch('ios_simulator.owner_identity', return_value={'pid': 123}), \
                     patch('ios_simulator.create', return_value='new-owned-device') as create:
                 main()
             self.assertEqual(create.call_args.args[1:3], (model, runtime))
-            self.assertIn('id=new-owned-device', output.read_text())
+            written = output.read_text()
+            self.assertIn('id=new-owned-device', written)
+            self.assertIn('created=true\n', written)
 
     def test_device_specific_runtimes_are_skipped(self):
         # The xcode-27 image lists a runtime for one device type beside the plain ones.
@@ -40,12 +46,147 @@ class SimulatorCleanupTests(unittest.TestCase):
         }}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'output'
-            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '', 'GITHUB_OUTPUT': str(output)}), \
+            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '', 'IOS_SIMULATOR_DEVICE': '',
+                    'RUNNER_ENVIRONMENT': '', 'GITHUB_OUTPUT': str(output)}), \
                     patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
                     patch('ios_simulator.owner_identity', return_value={'pid': 123}), \
                     patch('ios_simulator.create', return_value='new-owned-device') as create:
                 main()
             self.assertEqual(create.call_args.args[2], runtime)
+
+    def test_hosted_runner_reuses_compact_shutdown_simulator_without_creating(self):
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
+        existing = {'devices': {runtime: [
+            {'name': 'iPhone 18 Pro Max', 'udid': 'u-max', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max'},
+            {'name': 'iPhone 17', 'udid': 'u-17', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-17'},
+            {'name': 'iPhone 17e', 'udid': 'u-17e', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-17e'},
+            {'name': 'iPhone Air', 'udid': 'u-air', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-Air'},
+        ]}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'output'
+            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
+                    'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(output)}), \
+                    patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
+                    patch('ios_simulator.create') as create:
+                main()
+            create.assert_not_called()
+            written = output.read_text()
+            self.assertIn('udid=u-17e\n', written)
+            self.assertIn('destination=platform=iOS Simulator,id=u-17e\n', written)
+            self.assertIn('created=false\n', written)
+
+    def test_hosted_runner_matches_pinned_model_or_falls_back_to_create(self):
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
+        se = 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation'
+        iphone17 = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17'
+        existing = {'devices': {runtime: [
+            {'name': 'iPhone 17', 'udid': 'booted-17', 'state': 'Booted', 'isAvailable': True,
+             'deviceTypeIdentifier': iphone17},
+            {'name': 'iPhone 17', 'udid': 'shutdown-17', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': iphone17},
+        ]}}
+        with tempfile.TemporaryDirectory() as directory:
+            # Matching pinned model reuses the Shutdown device (skipping the Booted one).
+            matched = Path(directory) / 'matched'
+            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': iphone17,
+                    'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(matched)}), \
+                    patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
+                    patch('ios_simulator.create') as create:
+                main()
+            create.assert_not_called()
+            self.assertIn('udid=shutdown-17\n', matched.read_text())
+            self.assertIn('created=false\n', matched.read_text())
+
+            # Absent pinned model falls back to simctl create instead of switching models.
+            fallback = Path(directory) / 'fallback'
+            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': se,
+                    'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(fallback)}), \
+                    patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
+                    patch('ios_simulator.owner_identity', return_value={'pid': 123}), \
+                    patch('ios_simulator.create', return_value='created-se') as create:
+                main()
+            self.assertEqual(create.call_args.args[1:3], (se, runtime))
+            self.assertIn('udid=created-se\n', fallback.read_text())
+            self.assertIn('created=true\n', fallback.read_text())
+
+    def test_self_hosted_and_local_never_reuse_existing_simulators(self):
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
+        existing = {'devices': {runtime: [
+            {'name': 'iPhone 17e', 'udid': 'u-17e', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-17e'},
+        ]}}
+        for runner_env in ('self-hosted', ''):
+            with self.subTest(runner_env=runner_env), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'output'
+                with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
+                        'RUNNER_ENVIRONMENT': runner_env, 'GITHUB_OUTPUT': str(output)}), \
+                        patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
+                        patch('ios_simulator.owner_identity', return_value={'pid': 123}), \
+                        patch('ios_simulator.create', return_value='owned-new') as create:
+                    main()
+                create.assert_called_once()
+                self.assertIn('udid=owned-new\n', output.read_text())
+                self.assertIn('created=true\n', output.read_text())
+
+    def test_reuse_skips_reserved_booted_and_live_owned_devices(self):
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
+        iphone17e = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17e'
+        existing = {'devices': {runtime: [
+            {'name': 'Store-pitchperfect-iphone', 'udid': 'store-1', 'state': 'Shutdown',
+             'isAvailable': True, 'deviceTypeIdentifier': iphone17e},
+            {'name': 'Depollsoft-Test-00000000-0000-0000-0000-000000000001', 'udid': 'test-1',
+             'state': 'Shutdown', 'isAvailable': True, 'deviceTypeIdentifier': iphone17e},
+            {'name': 'iPhone 17e', 'udid': 'booted-1', 'state': 'Booted',
+             'isAvailable': True, 'deviceTypeIdentifier': iphone17e},
+            {'name': 'iPhone 17e', 'udid': 'owned-1', 'state': 'Shutdown',
+             'isAvailable': True, 'deviceTypeIdentifier': iphone17e},
+        ]}}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'output'
+            with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
+                    'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(output)}), \
+                    patch('ios_simulator.has_live_owner', side_effect=lambda u: u == 'owned-1'), \
+                    patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
+                    patch('ios_simulator.owner_identity', return_value={'pid': 123}), \
+                    patch('ios_simulator.create', return_value='fresh-owned') as create:
+                main()
+            create.assert_called_once()
+            self.assertIn('udid=fresh-owned\n', output.read_text())
+            self.assertIn('created=true\n', output.read_text())
+
+    def test_cli_supports_reuse_existing_shutdown_and_delete(self):
+        with patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
+            cli(['--shutdown', 'reused-udid'])
+            stop.assert_called_once_with('reused-udid')
+            remove.assert_not_called()
+
+        with patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
+            cli(['--delete', 'owned-udid'])
+            remove.assert_called_once_with('owned-udid')
+            stop.assert_not_called()
+
+        with patch('ios_simulator.allocation'), patch('ios_simulator.clean_abandoned') as clean, \
+                patch('ios_simulator.main') as run_main:
+            cli(['--reuse-existing'])
+            clean.assert_called_once()
+            run_main.assert_called_once_with(reuse_existing=True)
+
+    def test_device_rank_prefers_compact_models(self):
+        models = [
+            'com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro-Max',
+            'com.apple.CoreSimulator.SimDeviceType.iPhone-Air',
+            'com.apple.CoreSimulator.SimDeviceType.iPhone-17',
+            'com.apple.CoreSimulator.SimDeviceType.iPhone-17e',
+            'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation',
+        ]
+        ordered = sorted(models, key=device_rank, reverse=True)
+        self.assertEqual([m.rsplit('.', 1)[-1] for m in ordered[:3]],
+                         ['iPhone-SE-3rd-generation', 'iPhone-17e', 'iPhone-17'])
+        self.assertEqual(ordered[-1].rsplit('.', 1)[-1], 'iPhone-18-Pro-Max')
 
     def test_boot_waits_and_also_handles_an_already_booted_device(self):
         with patch('ios_simulator.subprocess.run', return_value=subprocess.CompletedProcess(

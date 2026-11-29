@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create an owned test device without reusing a runner's saved app data."""
+"""Select or create a test iOS Simulator without leaking state across runs."""
 from contextlib import contextmanager
 import fcntl
 import json
@@ -13,6 +13,40 @@ import uuid
 
 
 REGISTRY = Path('/tmp/depollsoft-ios-devices')
+RESERVED_NAME = re.compile(
+    r'(Store-(pitchperfect|tagmaster)-(iphone|ipad)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})'
+)
+
+
+def is_reserved_name(name):
+    return bool(RESERVED_NAME.fullmatch(name or ''))
+
+
+def is_reusable_device(device):
+    """True only for stock, available, shut-down iPhone simulators with no live owner."""
+    name = device.get('name', '')
+    udid = device.get('udid', '')
+    model = device.get('deviceTypeIdentifier', '')
+    return (bool(device.get('isAvailable'))
+            and bool(udid)
+            and device.get('state') == 'Shutdown'
+            and '.iPhone-' in model
+            and not is_reserved_name(name)
+            and not name.startswith(('Store-', 'Depollsoft-'))
+            and not has_live_owner(udid))
+
+
+def device_rank(model):
+    """Prefer compact base iPhones to minimize framebuffer memory on CI VMs."""
+    if '.iPhone-SE' in model:
+        return (4, model)
+    if re.search(r'\.iPhone-\d+e$', model):
+        return (3, model)
+    if re.search(r'\.iPhone-\d+$', model):
+        return (2, model)
+    if not any(token in model for token in ('-Max', '-Duo')):
+        return (1, model)
+    return (0, model)
 
 
 @contextmanager
@@ -115,10 +149,7 @@ def clean_abandoned():
                     and not has_live_owner(device['udid'])):
                 print(f"Retiring legacy CI simulator: {device['name']} ({device['udid']})", flush=True)
                 shutdown(device['udid'])
-            reserved = re.fullmatch(
-                r'(Store-(pitchperfect|tagmaster)-(iphone|ipad)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})',
-                device['name'])
-            if reserved and not has_live_owner(device['udid']):
+            if is_reserved_name(device['name']) and not has_live_owner(device['udid']):
                 print(f"Removing abandoned simulator: {device['name']} ({device['udid']})", flush=True)
                 try:
                     delete(device['udid'])
@@ -156,16 +187,22 @@ def shutdown(udid):
         result.check_returncode()
 
 
-def main():
+def main(reuse_existing=None):
     xcrun = os.environ.get('XCRUN', 'xcrun')
+    if reuse_existing is None:
+        # Ephemeral GitHub-hosted VMs start clean and are discarded after the job,
+        # so reusing a stock Shutdown simulator skips simctl create/delete and
+        # cold container initialization. Self-hosted runners and local machines
+        # always create and delete an owned device to avoid stale app data.
+        reuse_existing = os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
 
     def output(*args):
         return subprocess.check_output([xcrun, *args], text=True, timeout=60).strip()
 
     sdk = tuple(map(int, output('--sdk', 'iphonesimulator', '--show-sdk-version').split('.')))[:2]
-    requested = os.environ.get('IOS_SIMULATOR_VERSION')
+    requested = os.environ.get('IOS_SIMULATOR_VERSION') or None
     devices = json.loads(output('simctl', 'list', 'devices', 'available', '-j'))['devices']
-    candidates = []
+    runtimes = []
     for runtime, available in devices.items():
         # Plain iOS runtimes only (…SimRuntime.iOS-27-0). Images can also carry a
         # device-specific runtime such as …iOS-27-1-iPhone19-…, which only its own
@@ -178,33 +215,69 @@ def main():
             continue
         if version > sdk:
             continue
-        for device in available:
-            model = device.get('deviceTypeIdentifier', '')
-            if device.get('isAvailable') and '.iPhone-' in model:
-                candidates.append((version, 'iPhone-16' in model, model, runtime))
-    if not candidates:
+        iphones = [device for device in available
+                   if device.get('isAvailable') and '.iPhone-' in device.get('deviceTypeIdentifier', '')]
+        if iphones:
+            runtimes.append((version, runtime, iphones))
+    if not runtimes:
         raise RuntimeError('No available iPhone runtime supported by the selected Xcode')
-    _, _, model, runtime = max(candidates)
+    _, runtime, iphones = max(runtimes)
+    requested_model = os.environ.get('IOS_SIMULATOR_DEVICE') or None
+
+    if reuse_existing:
+        reusable = [device for device in iphones if is_reusable_device(device)]
+        if requested_model:
+            reusable = [device for device in reusable
+                        if device.get('deviceTypeIdentifier') == requested_model]
+        if reusable:
+            chosen = max(reusable, key=lambda d: (device_rank(d.get('deviceTypeIdentifier', '')), d.get('udid', '')))
+            udid = chosen['udid']
+            model = chosen['deviceTypeIdentifier']
+            with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                stream.write(
+                    f'udid={udid}\n'
+                    f'destination=platform=iOS Simulator,id={udid}\n'
+                    f'created=false\n'
+                )
+            print(f"Reusing existing simulator {chosen.get('name', udid)}: {udid} ({model}, {runtime})")
+            return
+
+    default_model = max((device['deviceTypeIdentifier'] for device in iphones), key=device_rank)
     # simctl create validates model/runtime compatibility, including models
-    # with no saved device on the runner. Never reuse a pre-existing device.
-    model = os.environ.get("IOS_SIMULATOR_DEVICE", model)
+    # with no saved device on the runner.
+    model = requested_model or default_model
     name = f'Depollsoft-Test-{uuid.uuid4()}'
     udid = create(name, model, runtime, owner_identity(parent=True))
     try:
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
-            stream.write(f'udid={udid}\ndestination=platform=iOS Simulator,id={udid}\n')
+            stream.write(
+                f'udid={udid}\n'
+                f'destination=platform=iOS Simulator,id={udid}\n'
+                f'created=true\n'
+            )
     except BaseException:
         delete(udid)
         raise
     print(f'Created {name}: {udid} ({model}, {runtime})')
 
 
-if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == '--delete':
-        delete(sys.argv[2])
-    elif len(sys.argv) == 1:
+def cli(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if len(args) == 2 and args[0] == '--delete':
+        delete(args[1])
+    elif len(args) == 2 and args[0] == '--shutdown':
+        shutdown(args[1])
+    elif len(args) == 0:
         with allocation():
             clean_abandoned()
             main()
+    elif args == ['--reuse-existing']:
+        with allocation():
+            clean_abandoned()
+            main(reuse_existing=True)
     else:
-        raise SystemExit('Usage: ios_simulator.py [--delete UDID]')
+        raise SystemExit('Usage: ios_simulator.py [--reuse-existing | --shutdown UDID | --delete UDID]')
+
+
+if __name__ == '__main__':
+    cli()
