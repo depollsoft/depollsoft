@@ -190,7 +190,9 @@ def quiet_background_daemons(udid):
 def _simulator_cpu_percent():
     """Return total %CPU used by simulator runtime processes on this host."""
     try:
-        output = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=5)
+        output = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return float('inf')
     except (subprocess.SubprocessError, OSError):
         return None
     total = 0.0
@@ -215,7 +217,6 @@ def _wait_for_template_settle(udid):
         return
     max_settle = max(min_settle, int(os.environ.get('IOS_TEMPLATE_MAX_SETTLE_SECONDS', '180')))
     idle_threshold = float(os.environ.get('IOS_TEMPLATE_IDLE_CPU', '25.0'))
-    quiet_background_daemons(udid)
     started = time.monotonic()
     time.sleep(min_settle)
     consecutive_idle = 0
@@ -232,13 +233,15 @@ def _wait_for_template_settle(udid):
                     f'(sim CPU {last_cpu:.1f}%)',
                     flush=True,
                 )
+                quiet_background_daemons(udid)
                 return
         else:
             consecutive_idle = 0
         time.sleep(5)
     elapsed = time.monotonic() - started
-    cpu_note = f' (sim CPU {last_cpu:.1f}%)' if last_cpu is not None else ''
+    cpu_note = f' (sim CPU {last_cpu:.1f}%)' if last_cpu is not None and last_cpu != float('inf') else ''
     print(f'Simulator template settle finished after {elapsed:.0f}s{cpu_note}', flush=True)
+    quiet_background_daemons(udid)
 
 
 def boot(udid):

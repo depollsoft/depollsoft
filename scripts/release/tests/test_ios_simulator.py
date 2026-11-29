@@ -489,14 +489,14 @@ class SimulatorCleanupTests(unittest.TestCase):
             self.assertIn('template_hit=false\n', text)
 
     def test_wait_for_template_settle_waits_for_consecutive_idle_samples(self):
-        # Busy -> busy -> idle -> idle -> idle => settles after 3 consecutive idle checks.
+        # Busy -> ps timeout (inf) -> idle -> idle -> idle => settles after 3 consecutive idle checks.
         with patch.dict('os.environ', {
             'IOS_TEMPLATE_SETTLE_SECONDS': '1',
             'IOS_TEMPLATE_MAX_SETTLE_SECONDS': '120',
             'IOS_TEMPLATE_IDLE_CPU': '25.0',
         }, clear=False), \
              patch('ios_simulator.quiet_background_daemons') as quiet, \
-             patch('ios_simulator._simulator_cpu_percent', side_effect=[85.0, 42.0, 10.0, 8.0, 5.0]) as cpu, \
+             patch('ios_simulator._simulator_cpu_percent', side_effect=[85.0, float('inf'), 10.0, 8.0, 5.0]) as cpu, \
              patch('ios_simulator.time.sleep') as sleep:
             ios_simulator._wait_for_template_settle('SEED-1')
         quiet.assert_called_once_with('SEED-1')
