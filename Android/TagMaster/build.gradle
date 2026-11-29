@@ -18,7 +18,7 @@ dependencies {
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.activity:activity-compose:1.13.0'
-    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
     debugImplementation 'androidx.compose.ui:ui-tooling'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
     testImplementation testFixtures(project(':DepollSoftCommon'))
@@ -45,7 +45,7 @@ dependencies {
     implementation 'com.google.android.gms:play-services-auth:22.0.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.17'
-    testImplementation 'org.mockito:mockito-core:5.24.0'
+    testImplementation 'org.mockito:mockito-core:5.25.0'
 
     // What is left instrumented needs a real device: native pointer drags, the IME window's
     // on-screen geometry, Android's PDF renderer, store-screenshot capture and the FirebaseUI
@@ -70,7 +70,7 @@ android {
     }
 
     namespace = 'depollsoft.tagmaster'
-    compileSdk 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         multiDexEnabled = true

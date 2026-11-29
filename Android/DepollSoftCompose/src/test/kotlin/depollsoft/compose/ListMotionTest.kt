@@ -105,6 +105,8 @@ class ListMotionTest {
         compose.onNodeWithTag("list").performTouchInput {
             down(center)
             moveBy(Offset(0f, -40f))
+            // The finger rests before lifting, so the list stops there instead of flinging on.
+            advanceEventTime(200)
             up()
         }
         frames(120)

@@ -432,7 +432,7 @@ jobs:
         if: steps.android-sdk.outputs.available != 'true' && steps.android-sdk.outputs.manager != 'true'
         timeout-minutes: 5
         with:
-          packages: "platform-tools platforms;android-35 platforms;android-37.0 build-tools;36.0.0"
+          packages: "platform-tools platforms;android-35 platforms;android-37.2 build-tools;36.0.0"
 
       - name: Verify Android SDK
         run: python3 scripts/ci/android_sdk.py --require
@@ -447,7 +447,7 @@ jobs:
           echo "GEM_PATH=$RUNNER_TEMP/ruby-gems" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/ruby-gems/bin" >> "$GITHUB_PATH"
 
-      - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: "3.3"
           bundler-cache: true
@@ -592,7 +592,7 @@ jobs:
           XCODE_VERSION=$(xcodebuild -version | head -1 | sed 's/Xcode //')
           echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
 
-      - uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: "3.3"
           bundler-cache: true
