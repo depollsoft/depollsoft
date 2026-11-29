@@ -98,7 +98,8 @@ final class TMPresentingAnchor: UIView {
     /// chosen): the controls keep hold, so the next pass still takes down one left up.
     static func closed(_ controller: UIViewController?, closing: Bool = false) {
         guard let controller else { return }
-        for anchor in holders(of: controller).allObjects {
+        // Only those still holding it: one that has since presented another keeps that.
+        for anchor in holders(of: controller).allObjects where anchor.presented === controller {
             if !closing { anchor.presented = nil }
             anchor.wanted = false
         }

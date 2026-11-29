@@ -502,8 +502,11 @@ final class TMDuoTests: TMBehaviorTestCase {
         // And the button still opens it again.
         model.showActions()
         spinUntil("the actions sheet comes up again") { TMPresentingAnchor.top(host) is UIAlertController }
-        TMPresentingAnchor.top(host).dismiss(animated: false)
-        model.actionsPresented = false
+        // The first sheet's callback arriving late clears the request, and the control
+        // still holds the sheet now up, so it takes that one down.
+        presentation.delegate?.presentationControllerDidDismiss?(presentation)
+        XCTAssertFalse(model.actionsPresented)
+        spinUntil("the second sheet goes with the request") { !(TMPresentingAnchor.top(host) is UIAlertController) }
     }
 
     // MARK: - Tabletop: the music stand
