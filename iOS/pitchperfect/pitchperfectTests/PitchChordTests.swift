@@ -45,9 +45,14 @@ final class PitchChordTests: XCTestCase {
 
     @MainActor
     func testWidgetPitchesKeepPlayingAndToggleIndependently() async throws {
+        let savedLoopDuration = PlayWidgetPitchIntent.loopDuration
+        PlayWidgetPitchIntent.loopDuration = 0.25
         let player = WidgetTonePlayer.shared
         player.stop()
-        defer { player.stop() }
+        defer {
+            player.stop()
+            PlayWidgetPitchIntent.loopDuration = savedLoopDuration
+        }
 
         _ = try await PlayWidgetPitchIntent(pitchIndex: 9, frequency: 440).perform()
         XCTAssertEqual([9], WidgetPitchState.activePitches)
@@ -55,7 +60,7 @@ final class PitchChordTests: XCTestCase {
         XCTAssertEqual([9, 10], WidgetPitchState.activePitches)
         XCTAssertEqual([9, 10], player.activePitches, "Both actual audio players must be sounding")
 
-        try await Task.sleep(for: .seconds(PlayWidgetPitchIntent.loopDuration + 1))
+        try await Task.sleep(for: .seconds(PlayWidgetPitchIntent.loopDuration + 0.15))
         XCTAssertEqual([9, 10], player.activePitches, "Both tones must outlive the loop buffer")
         XCTAssertEqual(player.activePitches, WidgetPitchState.activePitches)
 

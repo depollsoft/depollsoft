@@ -65,7 +65,7 @@ jobs:
         with:
           path: iOS/SourcePackages
           key: >-
-            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+            spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{
               steps.xcode.outputs.version }}-${{
               hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
             }}

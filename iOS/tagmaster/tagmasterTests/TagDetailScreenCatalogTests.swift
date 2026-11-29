@@ -207,17 +207,22 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
         ScreenCatalog.settleForCapture(0.5, window: window)
     }
 
+    func setStyle(_ style: UIUserInterfaceStyle) {
+        window?.overrideUserInterfaceStyle = style
+        ScreenCatalog.flush(window)
+    }
+
     // MARK: - iPhone
 
     func testPhoneSummary() {
         guard !isPad else { return }
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            seedFullTag()
-            let detail = makeDetail(tagId: 1809)
-            showOnPhone(detail, style: style)
-            waitForLoad(detail)
-            snap("phone-summary-full-\(style == .dark ? "dark" : "light")")
-        }
+        seedFullTag()
+        let detail = makeDetail(tagId: 1809)
+        showOnPhone(detail, style: .light)
+        waitForLoad(detail)
+        snap("phone-summary-full-light")
+        setStyle(.dark)
+        snap("phone-summary-full-dark")
         seedMinimalTag()
         let minimal = makeDetail(tagId: 4243)
         showOnPhone(minimal)
@@ -238,12 +243,13 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
 
     func testPhoneDetailsTracksVideos() {
         guard !isPad else { return }
+        seedFullTag()
+        let detail = makeDetail(tagId: 1809)
+        showOnPhone(detail, style: .light)
+        waitForLoad(detail)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let suffix = style == .dark ? "dark" : "light"
-            seedFullTag()
-            let detail = makeDetail(tagId: 1809)
-            showOnPhone(detail, style: style)
-            waitForLoad(detail)
+            setStyle(style)
             select(page: 1, in: detail)
             snap("phone-details-full-\(suffix)")
             select(page: 2, in: detail)
@@ -301,15 +307,17 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
 
     func testPadDetailBesideAList() {
         guard isPad else { return }
+        seedLists(favorite: [1809])
+        seedFullTag()
+        seedMinimalTag()
+        let source = TMCatalogSource([4243, 1809, 122])
+        let detail = makeDetail(tagId: 1809, source: source)
+        showOnPad(detail, style: .light)
+        waitForLoad(detail)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let suffix = style == .dark ? "dark" : "light"
-            seedLists(favorite: [1809])
-            seedFullTag()
-            seedMinimalTag()
-            let source = TMCatalogSource([4243, 1809, 122])
-            let detail = makeDetail(tagId: 1809, source: source)
-            showOnPad(detail, style: style)
-            waitForLoad(detail)
+            setStyle(style)
+            select(page: 0, in: detail)
             snap("pad-summary-\(suffix)")
             select(page: 1, in: detail)
             snap("pad-details-\(suffix)")
@@ -322,10 +330,10 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
 
     func testPadPlaceholder() {
         guard isPad else { return }
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            showOnPad(nil, style: style)
-            snap("pad-placeholder-\(style == .dark ? "dark" : "light")")
-        }
+        showOnPad(nil, style: .light)
+        snap("pad-placeholder-light")
+        setStyle(.dark)
+        snap("pad-placeholder-dark")
     }
 
     func testPadLoadingAndPicker() {

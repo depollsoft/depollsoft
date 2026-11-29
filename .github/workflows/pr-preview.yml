@@ -57,6 +57,7 @@ jobs:
       build-number: ${{ steps.version.outputs.build-number }}
       commits-list: ${{ steps.commits.outputs.list }}
       android-any: ${{ steps.changes.outputs.android-any }}
+      android-apps: ${{ steps.changes.outputs.android }}
       android-modules: ${{ steps.changes.outputs.android-preview-modules }}
       android-pitchperfect: ${{ steps.changes.outputs.android-pitchperfect }}
       android-tagmaster: ${{ steps.changes.outputs.android-tagmaster }}
@@ -196,15 +197,17 @@ jobs:
             <!-- preview-build-run-id:${{ github.run_id }} -->
 
   build-android:
-    name: Build Android Preview
+    name: Build Android Preview (${{ matrix.app }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: compute-version
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       needs.compute-version.outputs.android-any == 'true'
-    outputs:
-      artifact-id: ${{ steps.upload_apks.outputs.artifact-id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.compute-version.outputs.android-apps) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -239,19 +242,31 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
-      # Only the modules of the apps this PR changes; shared code builds all.
-      # PitchPerfectLicense has no private flavour and is never previewed.
+      # Only the modules for this app leg (PitchPerfectLicense has no private
+      # flavour and is never previewed).
       - name: Build private preview APKs
         working-directory: Android
         env:
-          MODULES: ${{ needs.compute-version.outputs.android-modules }}
+          ANDROID_APP: ${{ matrix.app }}
           BUILD_NUMBER: ${{ needs.compute-version.outputs.build-number }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          case "$ANDROID_APP" in
+            pitchperfect)
+              modules=(PitchPerfect PitchPerfectWear)
+              ;;
+            tagmaster)
+              modules=(TagMaster)
+              ;;
+            *)
+              echo "::error::Unsupported Android preview app: $ANDROID_APP"
+              exit 1
+              ;;
+          esac
           tasks=()
-          for module in $MODULES; do tasks+=(":$module:assemblePrivate"); done
-          echo "Gradle tasks: ${tasks[*]}"
+          for module in "${modules[@]}"; do tasks+=(":$module:assemblePrivate"); done
+          echo "Gradle tasks ($ANDROID_APP): ${tasks[*]}"
           ./gradlew "${tasks[@]}" \
             -PDEPOLLSOFT_PRIVATE_DEBUG_SIGNING=true \
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m" \
@@ -275,9 +290,10 @@ jobs:
         with:
           name: >-
             ${{ format(
-              'android-preview-{0}-{1}',
+              'android-preview-{0}-{1}-{2}',
               github.event.pull_request.number,
-              needs.compute-version.outputs.build-number
+              needs.compute-version.outputs.build-number,
+              matrix.app
             ) }}
           path: preview-artifacts/android/*.apk
           if-no-files-found: error
@@ -341,7 +357,7 @@ jobs:
         with:
           path: iOS/SourcePackages
           key: >-
-            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+            spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{
               steps.xcode.outputs.version }}-${{
               hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
             }}
@@ -423,6 +439,7 @@ jobs:
               -scheme "$IOS_APP" \
               -clonedSourcePackagesDirPath SourcePackages
             if check_artifacts; then
+              rm -rf SourcePackages/repositories
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."
@@ -637,12 +654,13 @@ jobs:
       - name: Download preview APKs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: >-
+          pattern: >-
             ${{ format(
-              'android-preview-{0}-{1}',
+              'android-preview-{0}-{1}-*',
               github.event.pull_request.number,
               needs.compute-version.outputs.build-number
             ) }}
+          merge-multiple: true
           path: preview-artifacts/android
 
       - name: Decode Play service account
@@ -771,7 +789,6 @@ jobs:
           ANDROID_RESULT: ${{ needs.build-android.result }}
           SHARING_RESULT: ${{ needs.publish-android-sharing.result }}
           IOS_RESULT: ${{ needs.build-ios.result }}
-          ANDROID_ARTIFACT_ID: ${{ needs.build-android.outputs.artifact-id }}
           PITCHPERFECT_URL: >-
             ${{ needs.publish-android-sharing.outputs.pitchperfect-url }}
           WEAR_URL: ${{ needs.publish-android-sharing.outputs.wear-url }}
@@ -822,7 +839,6 @@ jobs:
               }
             };
 
-            const artifactId = process.env.ANDROID_ARTIFACT_ID || '';
             const links = [
               ['Install Pitch Perfect', process.env.PITCHPERFECT_URL],
               ['Install Pitch Perfect Wear', process.env.WEAR_URL],
@@ -830,11 +846,8 @@ jobs:
             ]
               .filter(([, url]) => url)
               .map(([label, url]) => `[${label}](${url})`);
-            if (artifactId) {
-              links.push(
-                '[Download all APKs]' +
-                  `(${runUrl}/artifacts/${artifactId})`,
-              );
+            if (process.env.ANDROID_RESULT === 'success') {
+              links.push(`[Download APKs](${runUrl}#artifacts)`);
             }
             const androidLink = links.length
               ? links.join('<br>')

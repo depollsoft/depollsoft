@@ -95,12 +95,81 @@ jobs:
             "$RUNNER_TEMP/release-python/bin/python" scripts/release/capture.py \
             --app "$RELEASE_APP" --platform android --serial "emulator-$RELEASE_ANDROID_PORT" --wear-source build/release/wear \
             --output "build/release/assets/$RELEASE_APP/android"
+      - name: Show Xcode version
+        id: xcode
+        if: inputs.platform == 'ios'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+        run: |
+          xcodebuild -version
+          XCODE_VERSION=$(xcodebuild -version | head -1 | sed 's/Xcode //')
+          echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Restore resolved SPM checkout
+        id: spm_checkout
+        if: inputs.platform == 'ios'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: >-
+            spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+      - name: Verify restored SPM checkout
+        id: spm_ready
+        if: inputs.platform == 'ios'
+        working-directory: iOS
+        env:
+          SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
+        run: |
+          ready=false
+          if [ "$SPM_CHECKOUT_HIT" = true ] \
+            && [ -f SourcePackages/workspace-state.json ] \
+            && grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
+            missing=0
+            for artifact in \
+              facebook-ios-sdk/FBSDKCoreKit/FBSDKCoreKit.xcframework \
+              facebook-ios-sdk/FBSDKCoreKit_Basics/FBSDKCoreKit_Basics.xcframework \
+              facebook-ios-sdk/FBAEMKit/FBAEMKit.xcframework \
+              facebook-ios-sdk/FBSDKLoginKit/FBSDKLoginKit.xcframework \
+              firebase-ios-sdk/FirebaseFirestoreInternal/FirebaseFirestoreInternal.xcframework \
+              swift-package-manager-google-mobile-ads/GoogleMobileAds/GoogleMobileAds.xcframework \
+              swift-package-manager-google-user-messaging-platform/UserMessagingPlatform/UserMessagingPlatform.xcframework \
+              grpc-binary/grpc/grpc.xcframework \
+              grpc-binary/grpcpp/grpcpp.xcframework \
+              grpc-binary/openssl_grpc/openssl_grpc.xcframework \
+              abseil-cpp-binary/absl/absl.xcframework; do
+              if [ ! -f "SourcePackages/artifacts/$artifact/Info.plist" ]; then
+                missing=1
+              fi
+            done
+            if [ "$missing" -eq 0 ]; then
+              ready=true
+            fi
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - name: Restore Xcode compilation cache
+        if: inputs.platform == 'ios'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: >-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-debug-sim-${{ inputs.app }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+          restore-keys: |
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-${{ inputs.app }}-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-
       - name: Capture iPhone and iPad
         if: inputs.platform == 'ios'
         env:
           # Match ios.yml, including when the machine-wide xcode-select differs.
           DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
           IOS_SIMULATOR_VERSION: '27.0'
+          XCODE_CAS_PATH: ${{ github.workspace }}/iOS/.xcode-cas
+          XCODE_SOURCE_PACKAGES_PATH: ${{ steps.spm_ready.outputs.ready == 'true' && format('{0}/iOS/SourcePackages', github.workspace) || '' }}
+          XCODE_SKIP_PACKAGE_RESOLUTION: ${{ steps.spm_ready.outputs.ready == 'true' && 'true' || 'false' }}
         run: |
           "$RUNNER_TEMP/release-python/bin/python" scripts/release/capture.py \
             --app "$RELEASE_APP" --platform ios --output "build/release/assets/$RELEASE_APP/ios"

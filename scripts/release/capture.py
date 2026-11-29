@@ -117,11 +117,22 @@ def ios(app, dest):
     runtime = ios_runtime(sdk, data['runtimes'])
     os.environ['DEVELOPER_DIR'] = developer
     print(f'Capture toolchain: {developer}; runtime: {runtime}', flush=True)
+    source_packages = os.environ.get('XCODE_SOURCE_PACKAGES_PATH', '').strip()
+    source_packages_path = Path(source_packages) if source_packages else ROOT / 'build/release/SourcePackages'
     build = ['-workspace', ROOT / 'iOS/iOS.xcworkspace', '-scheme', config['ios_scheme'],
              '-derivedDataPath', ROOT / 'build/release/DerivedData' / app,
-             '-clonedSourcePackagesDirPath', ROOT / 'build/release/SourcePackages',
+             '-clonedSourcePackagesDirPath', source_packages_path,
              '-only-testing:' + app + 'UITests/StoreScreenshotTests',
              'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator', f'ARCHS={os.uname().machine}']
+    if os.environ.get('XCODE_SKIP_PACKAGE_RESOLUTION') == 'true':
+        build.extend(['-disableAutomaticPackageResolution', '-skipPackagePluginValidation'])
+    cas_path = os.environ.get('XCODE_CAS_PATH', '').strip()
+    if cas_path:
+        build.extend([
+            'COMPILATION_CACHE_ENABLE_CACHING=YES',
+            f'COMPILATION_CACHE_CAS_PATH={cas_path}',
+            'COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES',
+        ])
     timings = []
 
     def xcode(label, *args, **kwargs):

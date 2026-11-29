@@ -84,7 +84,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: iOS/SourcePackages
-          key: spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       # Only needed on a resolved-checkout miss. Key prefix is shared with
       # pr-preview.yml and deploy-pr-preview.yml so whichever macOS job runs
@@ -157,6 +157,9 @@ jobs:
               -scheme "$IOS_APP" \
               -clonedSourcePackagesDirPath SourcePackages
             if check_artifacts; then
+              # Bare git mirrors (~950 MB) are only needed during resolution;
+              # builds pass -disableAutomaticPackageResolution and read checkouts/ + artifacts/.
+              rm -rf SourcePackages/repositories
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."

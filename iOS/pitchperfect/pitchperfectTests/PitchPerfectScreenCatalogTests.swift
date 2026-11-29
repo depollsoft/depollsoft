@@ -19,6 +19,11 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         ScreenCatalog.capture(name, window: app.window, settle: settle)
     }
 
+    private func setStyle(_ style: UIUserInterfaceStyle, on window: UIWindow) {
+        window.overrideUserInterfaceStyle = style
+        ScreenCatalog.flush(window)
+    }
+
     private static let songTitles = ["Blue Skies", "Down Our Way", "Heart of My Heart", "Shenandoah",
                                      "Sweet Adeline", "The Old Songs", "When You Were Sweet Sixteen",
                                      "You Are My Sunshine"]
@@ -46,13 +51,12 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
     // MARK: - Pitch pipe
 
     func testPitchPipe() throws {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.show(tab: 0)
-            capture("pipe-c-to-c\(style == .dark ? "-dark" : "")", app)
-            app.tearDown()
-        }
-        let app = try launch()
+        let app = try launch(.light)
+        app.show(tab: 0)
+        capture("pipe-c-to-c", app)
+        setStyle(.dark, on: app.window)
+        capture("pipe-c-to-c-dark", app)
+        setStyle(.light, on: app.window)
         app.selectRange(high: true)
         capture("pipe-f-to-f", app)
     }
@@ -80,21 +84,19 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
     private static let tabletop = (size: CGSize(width: 669, height: 703), fold: CGRect(x: 0, y: 290.5, width: 669, height: 40))
     private static let book = (size: CGSize(width: 867, height: 483), fold: CGRect(x: 455.5, y: 0, width: 40, height: 483))
 
-    /// The pitch pipe alone at `size`, folded at `fold` (a hosted test gets no
-    /// fold from the simulator), with `sounding` cells held on.
-    private func captureFolded(_ name: String, _ pose: (size: CGSize, fold: CGRect), classic: Bool = false,
-                               style: UIUserInterfaceStyle = .light, sounding: [Int] = []) {
+    /// Captures folded poses on a single reused window so each pose does not
+    /// allocate and tear down a separate SwiftUI hosting tree.
+    private func captureFoldedBatch(classic: Bool = false,
+                                    _ shots: [(name: String, pose: (size: CGSize, fold: CGRect),
+                                               style: UIUserInterfaceStyle, sounding: [Int])]) {
         DPSettingsModel.sharedInstance.toggleNotes = true
         DPSettingsModel.sharedInstance.classicPitchPipe = classic
-        Fold.simulated = { _ in pose.fold }
         PitchInstrumentView.breathingFrozen = true
-        defer {
-            Fold.simulated = nil
-            PitchInstrumentView.breathingFrozen = false
-        }
         let model = PitchPipeModel()
-        let window = ScreenCatalog.makeWindow(style: style)
-        window.frame = CGRect(origin: .zero, size: pose.size)
+        var currentFold = shots[0].pose.fold
+        Fold.simulated = { _ in currentFold }
+        let window = ScreenCatalog.makeWindow(style: shots[0].style)
+        window.frame = CGRect(origin: .zero, size: shots[0].pose.size)
         // The inner display is regular both ways.
         window.traitOverrides.horizontalSizeClass = .regular
         window.traitOverrides.verticalSizeClass = .regular
@@ -103,12 +105,22 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         }
         window.rootViewController = UIHostingController(rootView: face.ignoresSafeArea())
         window.makeKeyAndVisible()
-        ScreenCatalog.settleForCapture(window: window)
-        for cell in sounding { model.activate(cell: cell) }
-        capture(name, window: window)
-        model.stopAll()
-        window.isHidden = true
-        window.rootViewController = nil
+        defer {
+            model.stopAll()
+            Fold.simulated = nil
+            PitchInstrumentView.breathingFrozen = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        for shot in shots {
+            model.stopAll()
+            currentFold = shot.pose.fold
+            window.overrideUserInterfaceStyle = shot.style
+            window.frame = CGRect(origin: .zero, size: shot.pose.size)
+            ScreenCatalog.settleForCapture(window: window)
+            for cell in shot.sounding { model.activate(cell: cell) }
+            capture(shot.name, window: window)
+        }
     }
 
     private func capture(_ name: String, window: UIWindow) {
@@ -116,34 +128,37 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
     }
 
     func testPitchPipeFolded() throws {
-        captureFolded("fold-tabletop", Self.tabletop)
-        captureFolded("fold-tabletop-sounding-dark", Self.tabletop, style: .dark, sounding: [0])
-        // E, G, A♯ and C: a barbershop seventh.
-        captureFolded("fold-tabletop-barbershop", Self.tabletop, sounding: [0, 4, 7, 10])
-        captureFolded("fold-book", Self.book)
-        captureFolded("fold-book-sounding-dark", Self.book, style: .dark, sounding: [9])
-        captureFolded("fold-book-interval", Self.book, sounding: [0, 7])
+        captureFoldedBatch([
+            ("fold-tabletop", Self.tabletop, .light, []),
+            ("fold-tabletop-sounding-dark", Self.tabletop, .dark, [0]),
+            // E, G, A♯ and C: a barbershop seventh.
+            ("fold-tabletop-barbershop", Self.tabletop, .light, [0, 4, 7, 10]),
+            ("fold-book", Self.book, .light, []),
+            ("fold-book-sounding-dark", Self.book, .dark, [9]),
+            ("fold-book-interval", Self.book, .light, [0, 7]),
+        ])
     }
 
     func testClassicPitchPipeFolded() throws {
-        captureFolded("fold-classic-tabletop", Self.tabletop, classic: true, sounding: [4])
-        captureFolded("fold-classic-tabletop-dark", Self.tabletop, classic: true, style: .dark)
-        captureFolded("fold-classic-book", Self.book, classic: true, sounding: [0, 4, 7])
+        captureFoldedBatch(classic: true, [
+            ("fold-classic-tabletop", Self.tabletop, .light, [4]),
+            ("fold-classic-tabletop-dark", Self.tabletop, .dark, []),
+            ("fold-classic-book", Self.book, .light, [0, 4, 7]),
+        ])
     }
 
     // MARK: - Notes and keys
 
     func testNotesAndKeys() throws {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let suffix = style == .dark ? "-dark" : ""
-            let app = try launch(style)
-            app.show(tab: 1)
-            capture("notes\(suffix)", app)
-            app.show(tab: 2)
-            capture("keys-major\(suffix)", app)
-            app.tearDown()
-        }
-        let app = try launch()
+        let app = try launch(.light)
+        app.show(tab: 1)
+        capture("notes", app)
+        setStyle(.dark, on: app.window)
+        capture("notes-dark", app)
+        app.show(tab: 2)
+        capture("keys-major-dark", app)
+        setStyle(.light, on: app.window)
+        capture("keys-major", app)
         app.showMinorKeys()
         capture("keys-minor", app)
     }
@@ -158,13 +173,12 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
 
     func testSongsPopulated() throws {
         seedCatalog()
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.show(tab: 3)
-            capture("songs\(style == .dark ? "-dark" : "")", app)
-            app.tearDown()
-        }
-        let app = try launch()
+        let app = try launch(.light)
+        app.show(tab: 3)
+        capture("songs", app)
+        setStyle(.dark, on: app.window)
+        capture("songs-dark", app)
+        setStyle(.light, on: app.window)
         app.pressSong(row: 1)
         capture("songs-pressed", app)
     }
@@ -188,13 +202,12 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
 
     func testSetListsScreen() throws {
         seedCatalog()
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.editSongs()
-            app.manageSetLists()
-            capture("setlists\(style == .dark ? "-dark" : "")", app, settle: 0.8)
-            app.tearDown()
-        }
+        let app = try launch(.light)
+        app.editSongs()
+        app.manageSetLists()
+        capture("setlists", app, settle: 0.8)
+        setStyle(.dark, on: app.window)
+        capture("setlists-dark", app, settle: 0.8)
     }
 
     func testAddSongsPicker() throws {
@@ -226,36 +239,31 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
 
     func testSongEditor() throws {
         seedCatalog(lists: false)
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.editSongs()
-            app.addSong()
-            capture("editor-add\(style == .dark ? "-dark" : "")", app, settle: 0.8)
-            app.tearDown()
-        }
-        var app = try launch()
-        app.editSongs()
-        app.editSong(row: 3)
-        capture("editor-edit", app, settle: 0.8)
-        app.tearDown()
-        app = try launch()
+        let app = try launch(.light)
         app.editSongs()
         app.addSong()
         settle { app.topPresented !== app.host && app.sheet.exists(id: "checkmark") }
+        capture("editor-add", app, settle: 0.8)
+        setStyle(.dark, on: app.window)
+        capture("editor-add-dark", app, settle: 0.8)
+        setStyle(.light, on: app.window)
         app.pressEditorDone()
         capture("editor-title-required", app, settle: 0.8)
+        app.sheet.tap(id: "xmark")
+        settle { app.topPresented === app.host }
+        app.editSong(row: 3)
+        capture("editor-edit", app, settle: 0.8)
     }
 
     // MARK: - Settings, login, privacy
 
     func testSettings() throws {
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.show(tab: 0)
-            app.openSettings()
-            capture("settings\(style == .dark ? "-dark" : "")", app, settle: 0.8)
-            app.tearDown()
-        }
+        let app = try launch(.light)
+        app.show(tab: 0)
+        app.openSettings()
+        capture("settings", app, settle: 0.8)
+        setStyle(.dark, on: app.window)
+        capture("settings-dark", app, settle: 0.8)
     }
 
     /// Settings at the largest accessibility text size, where the Tuning
@@ -275,16 +283,15 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
 
     func testSoundPicker() throws {
         DPSettingsModel.sharedInstance.noteSound = "choir"
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let app = try launch(style)
-            app.show(tab: 0)
-            app.openSettings()
-            app.sheet.tap(id: "settings.sound")
-            settle { app.navigationTitles.contains("Sound") && app.sheet.exists(id: "sound.organ") }
-            capture("settings-sound\(style == .dark ? "-dark" : "")", app, settle: 0.8)
-            app.resetSettings()
-            app.tearDown()
-        }
+        let app = try launch(.light)
+        app.show(tab: 0)
+        app.openSettings()
+        app.sheet.tap(id: "settings.sound")
+        settle { app.navigationTitles.contains("Sound") && app.sheet.exists(id: "sound.organ") }
+        capture("settings-sound", app, settle: 0.8)
+        setStyle(.dark, on: app.window)
+        capture("settings-sound-dark", app, settle: 0.8)
+        app.resetSettings()
     }
 
     /// The Sound list at its end, and at the largest accessibility text size.
