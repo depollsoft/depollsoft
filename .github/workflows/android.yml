@@ -58,6 +58,7 @@ jobs:
       run:
         working-directory: .
     outputs:
+      apps: ${{ steps.changes.outputs.android }}
       any: ${{ steps.changes.outputs.android-any }}
       shared: ${{ steps.changes.outputs.android-shared }}
       modules: ${{ steps.changes.outputs.android-ci-modules }}
@@ -76,33 +77,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/ci/changed_apps.py
 
-  test:
-    name: Android Unit Tests & Coverage
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
+  # Runs 1 job when a single app changed, or 2 parallel Ubuntu jobs when both
+  # Pitch Perfect and Tag Master are selected (shared code or multi-app PRs).
+  # Matrix keys are strictly `app` (`pitchperfect` / `tagmaster`), so each leg
+  # has a stable, non-colliding Gradle cache scope that single-app PRs also hit.
+  test-matrix:
+    name: Android (${{ matrix.app }})
     runs-on: ubuntu-latest
     needs: changes
-    # This is the required check. A skipped required job counts as passing,
-    # so it must not be skipped just because the selection failed: it runs
-    # (and fails below) unless a successful selection found no Android work.
     if: >-
-      !cancelled() &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
-      (needs.changes.result != 'success' || needs.changes.outputs.any == 'true')
+      needs.changes.outputs.any == 'true'
     timeout-minutes: 45
-
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.changes.outputs.apps) }}
     steps:
-      - name: Require a successful app selection
-        if: needs.changes.result != 'success'
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-        run: |
-          echo "::error::Selecting changed apps ended with '$CHANGES_RESULT'; refusing to skip Android tests."
-          exit 1
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -140,44 +132,74 @@ jobs:
 
       # Setup Gradle with automatic Gradle User Home & build-cache caching
       # (auto-pruned on success; writes on main and same-repo PRs, read-only on forks).
+      # setup-gradle scopes caches by matrix context (`{"app":"..."}`), so the
+      # pitchperfect and tagmaster legs write without colliding while sharing
+      # read access to main's caches.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
-      # One Gradle invocation. --no-daemon means every extra ./gradlew call
-      # pays another JVM start and another full configuration phase, so the
-      # unit tests, the coverage report and the release compile checks all go
-      # into a single task list.
+      # One Gradle invocation per leg. --no-daemon means every extra ./gradlew
+      # call pays another JVM start and configuration phase, so unit tests,
+      # lint, coverage reports and release compile checks go in one task list.
       #
-      # Shared code runs every library module's unit tests and lint; for each
-      # selected app module, verifyRoborazziDebug runs that module's unit tests
-      # once with the screenshot goldens compared (without needing a redundant
-      # :$module:testDebugUnitTest entry), and compileDebugAndroidTestKotlin
-      # compiles the device-only tests and store screenshot capture.
+      # Leg assignment when both apps run:
+      # - pitchperfect: PitchPerfect + PitchPerfectWear + PitchPerfectLicense
+      # - tagmaster: TagMaster + the 4 shared library modules (when shared == true)
+      # If only one app runs with shared == true, that leg also runs the libraries.
+      # PitchPerfect and TagMaster never share a 7.8 GiB runner.
       #
       # Every unit test runs on SDK 35, where a call newer than a module's
       # minSdk can't fail, so lintDebug with -PlintNewApiOnly checks just that
-      # (NewApi) for the selected apps, and for the libraries when shared code
-      # changed. Debug JaCoCo instrumentation is gated behind -PenableCoverage=true
-      # and enabled only on scheduled/manual coverage runs.
+      # (NewApi). Debug JaCoCo instrumentation is gated behind
+      # -PenableCoverage=true and enabled only on scheduled/manual runs.
       - name: Run unit tests and compile production variants
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          APP: ${{ matrix.app }}
+          APPS: ${{ needs.changes.outputs.apps }}
           SHARED: ${{ needs.changes.outputs.shared }}
-          MODULES: ${{ needs.changes.outputs.modules }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          read -ra modules <<< "$MODULES"
-          tasks=()
+          case "$APP" in
+            pitchperfect)
+              modules=(PitchPerfect PitchPerfectWear PitchPerfectLicense)
+              ;;
+            tagmaster)
+              modules=(TagMaster)
+              ;;
+            *)
+              echo "::error::Unsupported Android matrix app: $APP"
+              exit 1
+              ;;
+          esac
+
+          include_libraries=false
           if [[ "$SHARED" == true ]]; then
+            if [[ "$APP" == "tagmaster" || "$APPS" != *'"tagmaster"'* ]]; then
+              include_libraries=true
+            fi
+          fi
+
+          coverage=false
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            coverage=true
+          fi
+
+          tasks=()
+          if [[ "$include_libraries" == true ]]; then
             for library in DepollSoftCommon DepollSoftCompose PitchPerfectLib depollsoft.lib.kotlin; do
               tasks+=(":$library:testDebugUnitTest" ":$library:lintDebug")
+              if [[ "$coverage" == true ]]; then
+                tasks+=(":$library:jacocoTestReport")
+              fi
             done
           fi
+
           for module in "${modules[@]}"; do
             case "$module" in
-              # The license stub has no sources, so it has no Kotlin compile task.
+              # The license stub has no sources, so it has no Kotlin compile or test task.
               PitchPerfectLicense)
                 tasks+=(":$module:compileReleaseJavaWithJavac") ;;
               *)
@@ -185,40 +207,154 @@ jobs:
             esac
             case "$module" in
               PitchPerfect|TagMaster)
-                tasks+=(":$module:verifyRoborazziDebug" ":$module:compileDebugAndroidTestKotlin" ":$module:lintDebug") ;;
+                tasks+=(":$module:verifyRoborazziDebug" ":$module:compileDebugAndroidTestKotlin" ":$module:lintDebug")
+                if [[ "$coverage" == true ]]; then
+                  tasks+=(":$module:jacocoTestReport")
+                fi
+                ;;
               PitchPerfectWear)
-                tasks+=(":$module:verifyRoborazziDebug" ":$module:lintDebug") ;;
+                tasks+=(":$module:verifyRoborazziDebug" ":$module:lintDebug")
+                if [[ "$coverage" == true ]]; then
+                  tasks+=(":$module:jacocoTestReport")
+                fi
+                ;;
             esac
           done
-          # Serialize PitchPerfect + TagMaster 2.5 GB Robolectric JVMs on 7.8 GiB
-          # runners while keeping --parallel --max-workers=2 for compiles, lint,
-          # Wear, and all 4 library modules.
-          gradle_args=(-PlintNewApiOnly -PtestMaxParallelForks=1 -PserializeHeavyAppTests=true)
-          # Coverage only feeds the scheduled/manual Codecov upload.
-          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            tasks+=(jacocoTestReport)
+
+          gradle_args=(-PlintNewApiOnly -PtestMaxParallelForks=1)
+          if [[ "$coverage" == true ]]; then
             gradle_args+=(-PenableCoverage=true)
           fi
-          echo "Gradle tasks: ${tasks[*]}"
+
+          echo "Gradle tasks ($APP): ${tasks[*]}"
           ./gradlew "${tasks[@]}" "${gradle_args[@]}" \
             "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m" \
             --parallel --max-workers=2 --stacktrace --build-cache --console=plain --no-daemon
 
-      - name: Collect coverage + test metrics
+      # Stage JUnit and JaCoCo files under dedicated root directories with their
+      # module-relative paths preserved so upload-artifact never strips module
+      # directories when a leg runs only one module.
+      - name: Stage test and coverage results
         if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android-test-results" "$RUNNER_TEMP/android-unit-coverage"
+          find . -path './*/build/test-results/testDebugUnitTest/*.xml' \
+            -exec cp --parents -t "$RUNNER_TEMP/android-test-results" {} +
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            find . -path './*/build/reports/jacoco/*' -type f \
+              -exec cp --parents -t "$RUNNER_TEMP/android-unit-coverage" {} +
+          fi
+
+      - name: Upload per-leg test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-test-results-${{ matrix.app }}
+          path: ${{ runner.temp }}/android-test-results
+          if-no-files-found: ignore
+          retention-days: 1
+
+      # When a golden no longer matches, Roborazzi writes the actual image and a
+      # side-by-side comparison next to it; keep them so the change can be seen.
+      - name: Upload screenshot differences
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-screenshot-differences-${{ matrix.app }}
+          path: |
+            Android/**/build/outputs/roborazzi/*_compare.png
+            Android/**/build/outputs/roborazzi/*_actual.png
+            Android/**/build/test-results/roborazzi/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload per-leg coverage reports
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-unit-coverage-${{ matrix.app }}
+          path: ${{ runner.temp }}/android-unit-coverage
+          if-no-files-found: ignore
+          retention-days: 1
+
+  test:
+    # Keep the existing aggregate check name for branch protection.
+    name: Android Unit Tests & Coverage
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    needs: [changes, test-matrix]
+    # This is the required check. A skipped required job counts as passing,
+    # so it must not be skipped just because the selection failed: it runs
+    # (and fails below) unless a successful selection found no Android work.
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      (needs.changes.result != 'success' || needs.changes.outputs.any == 'true')
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Require a successful app selection
+        if: needs.changes.result != 'success'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::Selecting changed apps ended with '$CHANGES_RESULT'; refusing to skip Android tests."
+          exit 1
+
+      - name: Checkout
+        if: needs.changes.result == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Download test results
+        if: needs.changes.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: android-test-results-*
+          merge-multiple: true
+          path: android-test-results
+
+      - name: Download coverage reports
+        if: >-
+          needs.changes.result == 'success' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: android-unit-coverage-*
+          merge-multiple: true
+          path: android-unit-coverage
+
+      - name: Collect coverage + test metrics
+        if: always() && needs.changes.result == 'success'
         id: metrics
+        env:
+          ANDROID_APPS: ${{ needs.changes.outputs.apps }}
+          ANDROID_SHARED: ${{ needs.changes.outputs.shared }}
+          TEST_MATRIX_RESULT: ${{ needs.test-matrix.result }}
         run: |
           python3 - <<'PY'
           import glob
+          import json
           import os
+          import sys
           import xml.etree.ElementTree as ET
 
-          # We are running with defaults.run.working-directory: Android
           jacoco_paths = sorted(glob.glob(
-            '**/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml',
+            'android-unit-coverage/**/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml',
             recursive=True))
           junit_paths = sorted(glob.glob(
-            '**/build/test-results/testDebugUnitTest/*.xml', recursive=True))
+            'android-test-results/**/build/test-results/testDebugUnitTest/*.xml',
+            recursive=True))
 
           total_tests = total_failures = total_errors = total_skipped = 0
           for p in junit_paths:
@@ -226,7 +362,6 @@ jobs:
               root = ET.parse(p).getroot()
             except Exception:
               continue
-            # JUnit may be <testsuite> or <testsuites>
             if root.tag == 'testsuite':
               suites = [root]
             elif root.tag == 'testsuites':
@@ -252,8 +387,7 @@ jobs:
           total_lines = covered + missed
           coverage_pct = (covered / total_lines * 100.0) if total_lines else 0.0
 
-          # Codecov action runs from repo root; prefix paths with Android/
-          codecov_files = ','.join(['Android/' + p for p in jacoco_paths])
+          codecov_files = ','.join(jacoco_paths)
 
           out_path = os.environ['GITHUB_OUTPUT']
           with open(out_path, 'a') as f:
@@ -266,23 +400,52 @@ jobs:
             f.write(f"line_coverage_pct={coverage_pct:.2f}\n")
             f.write(f"codecov_files={codecov_files}\n")
 
-          summary_lines = []
-          summary_lines.append('## Android — Unit tests & coverage')
-          summary_lines.append('')
-          summary_lines.append(f"- JUnit files: {len(junit_paths)}")
-          summary_lines.append(
+          summary_lines = [
+            '## Android — Unit tests & coverage',
+            '',
+            f"- JUnit files: {len(junit_paths)}",
             f"- Tests: {total_tests} (failures: {total_failures}, "
-            f"errors: {total_errors}, skipped: {total_skipped})")
-          summary_lines.append(f"- JaCoCo XML files: {len(jacoco_paths)}")
-          summary_lines.append(
-            f"- Line coverage (sum of reports): {coverage_pct:.2f}%")
-          summary_lines.append('')
+            f"errors: {total_errors}, skipped: {total_skipped})",
+            f"- JaCoCo XML files: {len(jacoco_paths)}",
+            f"- Line coverage (sum of reports): {coverage_pct:.2f}%",
+            '',
+          ]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as s:
             s.write('\n'.join(summary_lines) + '\n')
+
+          # Fail closed if the matrix reported success yet an expected module
+          # produced no JUnit results.
+          if os.environ.get('TEST_MATRIX_RESULT') == 'success':
+            apps = json.loads(os.environ.get('ANDROID_APPS', '[]'))
+            shared = os.environ.get('ANDROID_SHARED') == 'true'
+            expected = []
+            if 'pitchperfect' in apps:
+              expected.extend(['PitchPerfect', 'PitchPerfectWear'])
+            if 'tagmaster' in apps:
+              expected.append('TagMaster')
+            if shared:
+              expected.extend([
+                'DepollSoftCommon',
+                'DepollSoftCompose',
+                'PitchPerfectLib',
+                'depollsoft.lib.kotlin',
+              ])
+            missing = [
+              m for m in expected
+              if not glob.glob(
+                f'android-test-results/{m}/build/test-results/testDebugUnitTest/*.xml'
+              )
+            ]
+            if missing:
+              print(
+                f"::error::Missing JUnit results for expected Android modules: {', '.join(missing)}",
+                file=sys.stderr,
+              )
+              sys.exit(1)
           PY
 
       - name: Upload coverage to Codecov
-        if: steps.metrics.outputs.jacoco_count != '0'
+        if: needs.changes.result == 'success' && steps.metrics.outputs.jacoco_count != '0'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         continue-on-error: true
         timeout-minutes: 5
@@ -293,43 +456,39 @@ jobs:
           fail_ci_if_error: false
 
       - name: Publish unit test results (PR check)
-        if: always()
+        if: always() && needs.changes.result == 'success' && steps.metrics.outputs.junit_count != '0'
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2
         with:
           name: Android Unit Tests
-          path: Android/**/build/test-results/testDebugUnitTest/*.xml
+          path: android-test-results/**/build/test-results/testDebugUnitTest/*.xml
           reporter: java-junit
           fail-on-error: true
 
       - name: Upload test results
-        if: always()
+        if: always() && needs.changes.result == 'success' && steps.metrics.outputs.junit_count != '0'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-test-results
-          path: Android/**/build/test-results/
-          retention-days: 7
-
-      # When a golden no longer matches, Roborazzi writes the actual image and a
-      # side-by-side comparison next to it; keep them so the change can be seen.
-      - name: Upload screenshot differences
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: android-screenshot-differences
-          path: |
-            Android/**/build/outputs/roborazzi/*_compare.png
-            Android/**/build/outputs/roborazzi/*_actual.png
-            Android/**/build/test-results/roborazzi/
-          if-no-files-found: ignore
+          path: android-test-results/
           retention-days: 7
 
       - name: Upload unit test coverage reports
-        if: always() && steps.metrics.outputs.jacoco_count != '0'
+        if: always() && needs.changes.result == 'success' && steps.metrics.outputs.jacoco_count != '0'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-unit-coverage
-          path: Android/**/build/reports/jacoco/
+          path: android-unit-coverage/
           retention-days: 7
+
+      - name: Require all test matrix legs to succeed
+        if: always() && needs.changes.result == 'success'
+        env:
+          TEST_MATRIX_RESULT: ${{ needs.test-matrix.result }}
+        run: |
+          if [[ "$TEST_MATRIX_RESULT" != "success" ]]; then
+            echo "::error::Android test matrix ended with '$TEST_MATRIX_RESULT'."
+            exit 1
+          fi
 
 # Removed: the `instrumented-tests` (Espresso/connectedAndroidTest on an
 # emulator) and `coverage-summary` jobs.
