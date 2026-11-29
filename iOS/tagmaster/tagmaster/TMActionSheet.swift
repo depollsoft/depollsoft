@@ -66,7 +66,7 @@ final class TMPresentingAnchor: UIView {
                 return
             }
             let controller = make(self)
-            presented = controller
+            hold(controller)
             top.present(controller, animated: UIView.areAnimationsEnabled)
         } else if !wanted, let controller = presented {
             presented = nil
@@ -74,13 +74,42 @@ final class TMPresentingAnchor: UIView {
         }
     }
 
-    func forget() { presented = nil }
+    private static var holdersKey: UInt8 = 0
+
+    /// The controls holding `controller`: the one that presented it and any that adopted it.
+    private static func holders(of controller: UIViewController) -> NSHashTable<TMPresentingAnchor> {
+        if let table = objc_getAssociatedObject(controller, &holdersKey) as? NSHashTable<TMPresentingAnchor> {
+            return table
+        }
+        let table = NSHashTable<TMPresentingAnchor>.weakObjects()
+        objc_setAssociatedObject(controller, &holdersKey, table, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return table
+    }
+
+    private func hold(_ controller: UIViewController) {
+        presented = controller
+        TMPresentingAnchor.holders(of: controller).add(self)
+    }
+
+    /// `controller` closed itself (a tap outside, a swipe, its own Done). The request goes
+    /// with it from every control holding it: SwiftUI hands over the cleared one a moment
+    /// later, and a layout pass before then, or a copy whose shell has gone and never
+    /// hears, would present it again. `closing` is for one on its way out (an action
+    /// chosen): the controls keep hold, so the next pass still takes down one left up.
+    static func closed(_ controller: UIViewController?, closing: Bool = false) {
+        guard let controller else { return }
+        // Only those still holding it: one that has since presented another keeps that.
+        for anchor in holders(of: controller).allObjects where anchor.presented === controller {
+            if !closing { anchor.presented = nil }
+            anchor.wanted = false
+        }
+    }
 
     /// Takes over one already up and hangs it from here, the copy on screen: a popover
     /// re-laid (the Duo folding, a window resizing) places itself from its source view,
     /// and the control that opened it may be going with its shell.
     private func adopt(_ controller: UIViewController) {
-        presented = controller
+        hold(controller)
         if let popover = controller.popoverPresentationController {
             popover.sourceView = self
             popover.sourceRect = bounds
@@ -110,10 +139,10 @@ struct TMActionSheet: UIViewRepresentable {
     /// holds it, so it still clears the request after the control that opened it has
     /// gone (an iPhone Duo opening, closing or turning swaps the whole shell).
     final class Closer: NSObject, UIPopoverPresentationControllerDelegate {
-        let dismissed: () -> Void
-        init(dismissed: @escaping () -> Void) { self.dismissed = dismissed }
+        let dismissed: (UIViewController) -> Void
+        init(dismissed: @escaping (UIViewController) -> Void) { self.dismissed = dismissed }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            dismissed()
+            dismissed(presentationController.presentedViewController)
         }
     }
 
@@ -136,15 +165,16 @@ struct TMActionSheet: UIViewRepresentable {
                 case .cancel: .cancel
                 case .destructive: .destructive
                 }
-                sheet.addAction(UIAlertAction(title: action.title, style: style) { _ in
+                sheet.addAction(UIAlertAction(title: action.title, style: style) { [weak sheet] _ in
+                    TMPresentingAnchor.closed(sheet, closing: true)
                     binding.wrappedValue = false
                     action.handler()
                 })
             }
             // Every sheet holds its closer, a centred card too: one opened on a closed Duo
             // and left up while it opens becomes a popover there, which a tap outside closes.
-            let closer = Closer { [weak anchor] in
-                anchor?.forget()
+            let closer = Closer {
+                TMPresentingAnchor.closed($0)
                 binding.wrappedValue = false
             }
             objc_setAssociatedObject(sheet, &TMActionSheet.closerKey, closer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -178,9 +208,9 @@ struct TMShareSheet: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
-        var dismissed: () -> Void = {}
+        var dismissed: (UIViewController) -> Void = { _ in }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            dismissed()
+            dismissed(presentationController.presentedViewController)
         }
     }
 
@@ -191,16 +221,19 @@ struct TMShareSheet: UIViewRepresentable {
     func updateUIView(_ anchor: TMPresentingAnchor, context: Context) {
         let binding = $isPresented
         let coordinator = context.coordinator
-        coordinator.dismissed = { [weak anchor] in
-            anchor?.forget()
+        coordinator.dismissed = {
+            TMPresentingAnchor.closed($0)
             binding.wrappedValue = false
         }
         let items = items
         anchor.alreadyUp = { $0 is TMShareSheetController }
+        // One already up for this control (opened from its copy in the shell the window
+        // had before) is this control's now, so closing it clears this copy's request too.
+        anchor.adoptsPresented = true
         anchor.make = { anchor in
             let controller = TMShareSheet.makeController(items)
-            (controller as? UIActivityViewController)?.completionWithItemsHandler = { _, _, _, _ in
-                anchor.forget()
+            (controller as? UIActivityViewController)?.completionWithItemsHandler = { [weak controller] _, _, _, _ in
+                TMPresentingAnchor.closed(controller)
                 binding.wrappedValue = false
             }
             controller.popoverPresentationController?.delegate = coordinator
