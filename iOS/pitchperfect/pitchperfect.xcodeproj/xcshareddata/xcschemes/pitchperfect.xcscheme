@@ -50,7 +50,9 @@
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
+   <!-- Avoid screen-recording finalization stalls at the end of test runs. -->
    <TestAction
+      preferredScreenCaptureFormat = "screenshots"
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"

@@ -223,3 +223,16 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(status, 0)
         probe.assert_called_once()
         self.assertEqual(probe.call_args.args[0], udid)
+
+    def test_top_cpu_summary_formats_busiest_processes(self):
+        sys.path.insert(0, str(CI))
+        import ios_run
+        ps_out = (
+            '  0.5 /usr/sbin/syslogd\n'
+            ' 82.4 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild\n'
+            ' 19.1 /System/Library/CoreServices/SpringBoard\n'
+            '  2.9 /usr/libexec/lowcpu\n'
+        )
+        with patch('ios_run.subprocess.check_output', return_value=ps_out):
+            summary = ios_run._top_cpu_summary(limit=2)
+        self.assertEqual(summary, '; top CPU: xcodebuild 82%, SpringBoard 19%')

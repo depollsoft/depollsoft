@@ -173,10 +173,11 @@ jobs:
       # the unit tests right after building, avoiding a second macOS runner
       # allocation, tar/artifact transfer, and cold xcodebuild launch.
       # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
-      # cleanly shut down simulator template via actions/cache so jobs skip the
-      # ~4m first-boot Data Migration and background Spotlight/LaunchServices
-      # settling. The simulator stays shut down during build-for-testing to avoid
-      # CoreSimulator contention, then boots cleanly in ~30s for Run native suites.
+      # settled, cleanly shut down simulator template via actions/cache so jobs
+      # skip the ~4m first-boot Data Migration and background Spotlight/indexing
+      # storm. For unit runs (!extended-ui), we then pre-boot this settled
+      # simulator in the background during build-for-testing so it is already
+      # warm and idle by the time Run native suites starts.
       - name: Resolve simulator template key
         id: sim_key
         if: runner.environment == 'github-hosted'
@@ -187,7 +188,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/depollsoft-sim-template
-          key: sim-template-v1-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
+          key: sim-template-v2-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
 
       - name: Prepare iOS Simulator
         id: build_simulator
@@ -201,8 +202,17 @@ jobs:
       - name: Build app test targets
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
+          SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
+          EXTENDED_UI: ${{ inputs.extended-ui }}
         run: |
           set -euo pipefail
+          # Overlap settled simulator boot with the 2-job compilation so the
+          # simulator, SpringBoard, and runtime page cache are warm and idle
+          # before Run native suites starts.
+          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] && [ "$EXTENDED_UI" != true ] && [ -n "$SIMULATOR_UDID" ]; then
+            echo "Pre-booting settled simulator $SIMULATOR_UDID in background during build"
+            xcrun simctl boot "$SIMULATOR_UDID" </dev/null >/dev/null 2>&1 &
+          fi
           # pitchperfect.xcscheme builds and tests both pitchperfectTests and
           # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
           # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
@@ -268,7 +278,6 @@ jobs:
         if: "!inputs.extended-ui"
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
-          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
