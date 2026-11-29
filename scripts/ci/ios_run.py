@@ -30,7 +30,7 @@ def _summarize_sample(sample_text, max_lines=30):
 def _top_cpu_summary(limit=5):
     """Return a compact one-line summary of the busiest processes for stall heartbeats."""
     try:
-        ps_out = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=2)
+        ps_out = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=5)
     except (subprocess.SubprocessError, OSError):
         return ''
     rows = []
@@ -42,7 +42,7 @@ def _top_cpu_summary(limit=5):
             cpu = float(parts[0])
         except ValueError:
             continue
-        if cpu >= 3.0:
+        if cpu >= 1.0:
             rows.append((cpu, Path(parts[1]).name))
     rows.sort(key=lambda item: item[0], reverse=True)
     if not rows:
