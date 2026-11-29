@@ -3,37 +3,75 @@ name: Clean up closed PR caches
 on:
   pull_request:
     types: [closed]
+  schedule:
+    # Weekly sweep catches any cache saved by an in-flight job that finished
+    # after its pull request was closed or merged.
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   cleanup:
-    name: Delete PR branch caches
+    name: Delete closed PR caches
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 10
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       actions: write
+      pull-requests: read
     steps:
-      - name: Delete caches for closed pull request
+      - name: Delete caches for closed pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          ref="refs/pull/${PR_NUMBER}/merge"
-          ids="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/caches?ref=${ref}&per_page=100" \
-            --paginate --jq '.actions_caches[].id')"
-          if [ -z "$ids" ]; then
-            echo "No caches found for ${ref}."
+
+          delete_ref_caches() {
+            local ref="$1"
+            local ids deleted=0
+            ids="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/caches?ref=${ref}&per_page=100" \
+              --paginate --jq '.actions_caches[].id')"
+            if [ -z "$ids" ]; then
+              return 0
+            fi
+            while IFS= read -r id; do
+              [ -n "$id" ] || continue
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" >/dev/null || true
+              deleted=$((deleted + 1))
+            done <<< "$ids"
+            echo "Deleted ${deleted} cache(s) for ${ref}."
+          }
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            delete_ref_caches "refs/pull/${PR_NUMBER}/merge"
             exit 0
           fi
-          deleted=0
-          while IFS= read -r id; do
-            [ -n "$id" ] || continue
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" >/dev/null || true
-            deleted=$((deleted + 1))
-          done <<< "$ids"
-          echo "Deleted ${deleted} cache(s) for ${ref}."
+
+          # Sweep every refs/pull/<n>/merge cache whose PR is closed.
+          refs="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" \
+            --paginate --jq '.actions_caches[].ref | select(startswith("refs/pull/"))' \
+            | sort -u)"
+          if [ -z "$refs" ]; then
+            echo "No pull-request caches found."
+            exit 0
+          fi
+          while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            pr="${ref#refs/pull/}"
+            pr="${pr%/merge}"
+            if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
+              continue
+            fi
+            state="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.state' 2>/dev/null || echo closed)"
+            if [ "$state" = "closed" ]; then
+              delete_ref_caches "$ref"
+            fi
+          done <<< "$refs"
