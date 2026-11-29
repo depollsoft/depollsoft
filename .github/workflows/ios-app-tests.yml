@@ -15,21 +15,25 @@ defaults:
     working-directory: iOS
 jobs:
   build:
-    name: Build iOS test products
+    name: ${{ inputs.extended-ui && 'Build iOS test products' || format('Build & test iOS ({0})', inputs.app) }}
     # Xcode 27.1 carries the iOS 27.1 SDK the apps need for iPhone Duo layouts
     # (vertical bars, reserved regions); the xcode-27 image defaults to 27.0.
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      # The image's simulator runtime; it has no iOS 27.1 (iPhone Duo) runtime.
+      IOS_SIMULATOR_VERSION: '27.0'
+      IOS_SIMULATOR_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
       IOS_APP: ${{ inputs.app }}
+      IOS_SUITES: ${{ inputs.app }}
+      IOS_MAX_TEST_SECONDS: '30'
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
       - name: Checkout
-
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -44,9 +48,7 @@ jobs:
             exit 1
           fi
 
-
           # Pin the active developer directory for subsequent steps.
-
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           echo "$DEVELOPER_DIR/usr/bin" >> "$GITHUB_PATH"
 
@@ -63,29 +65,29 @@ jobs:
 
       - name: Show Xcode version
         id: xcode
+        env:
+          XCODEBUILD: ${{ steps.select_xcode.outputs.xcodebuild }}
         run: |
-          "${{ steps.select_xcode.outputs.xcodebuild }}" -version
-          XCODE_VERSION=$(
-            "${{ steps.select_xcode.outputs.xcodebuild }}" -version \
-              | head -1 | sed 's/Xcode //')
+          "$XCODEBUILD" -version
+          XCODE_VERSION=$("$XCODEBUILD" -version | head -1 | sed 's/Xcode //')
           echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Install xcpretty
-        run: |
-          if ! command -v xcpretty >/dev/null 2>&1; then
-            gem install xcpretty --user-install --no-document
-            USER_GEM_BIN="$(ruby -e 'puts Gem.user_dir')/bin"
+      # Restore the resolved checkout first (11 binary xcframeworks plus every
+      # source package). Key is exact (Package.resolved + Xcode); on a hit we
+      # skip both the 1.3 GB SPM download cache and -resolvePackageDependencies
+      # once the workspace-state work-root and artifact checks pass below.
+      - name: Cache resolved SPM checkout
+        id: spm_checkout
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
-            echo "$USER_GEM_BIN" >> "$GITHUB_PATH"
-          fi
-
-      # Key prefix is shared with pr-preview.yml so whichever macOS job runs
-      # first on a branch populates the cache for the others. restore-keys
-      # matters more than the exact key: without them a single Package.resolved
-      # bump forced a fully cold SPM resolve in every macOS job. The Xcode
-      # version is part of the key because a manifest cache built by another
-      # toolchain is not reusable.
+      # Only needed on a resolved-checkout miss. Key prefix is shared with
+      # pr-preview.yml and deploy-pr-preview.yml so whichever macOS job runs
+      # first populates the cache for the others.
       - name: Cache SPM downloads
+        if: steps.spm_checkout.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/Library/Caches/org.swift.swiftpm
@@ -93,36 +95,13 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-
 
-      # The resolved checkout itself: 11 binary xcframeworks plus every source
-      # package, which resolving from the shared cache alone re-extracted on
-      # every run (2-6 minutes per job). The key is exact (Package.resolved +
-      # Xcode), so a hit means the same packages at the same versions; the
-      # artifact check below still runs and forces a clean resolve if
-      # anything is missing.
-      - name: Cache resolved SPM checkout
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: iOS/SourcePackages
-          key: spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
       - name: Resolve SPM dependencies
+        env:
+          SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
+          XCODEBUILD: ${{ steps.select_xcode.outputs.xcodebuild }}
         run: |
-          # SourcePackages/workspace-state.json embeds absolute paths, so a
-          # checkout restored from a runner with a different work root is
-          # unusable. Hosted runners share one root, but verify rather than
-          # assume.
-          if [ -f SourcePackages/workspace-state.json ] \
-            && ! grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
-            echo "Restored SourcePackages was resolved under another work root; resolving cleanly."
-            rm -rf SourcePackages
-          fi
-          for attempt in 1 2; do
-            echo "Resolving SPM dependencies (attempt $attempt/2)"
-            "${{ steps.select_xcode.outputs.xcodebuild }}" -resolvePackageDependencies \
-              -workspace iOS.xcworkspace \
-              -scheme "$IOS_APP" \
-              -clonedSourcePackagesDirPath SourcePackages
-            missing=0
+          check_artifacts() {
+            local missing=0
             for artifact in \
               facebook-ios-sdk/FBSDKCoreKit/FBSDKCoreKit.xcframework \
               facebook-ios-sdk/FBSDKCoreKit_Basics/FBSDKCoreKit_Basics.xcframework \
@@ -140,7 +119,31 @@ jobs:
                 missing=1
               fi
             done
-            if [ "$missing" -eq 0 ]; then
+            return "$missing"
+          }
+
+          # SourcePackages/workspace-state.json embeds absolute paths, so a
+          # checkout restored from a runner with a different work root is
+          # unusable. Hosted runners share one root, but verify rather than
+          # assume.
+          if [ -f SourcePackages/workspace-state.json ] \
+            && ! grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
+            echo "Restored SourcePackages was resolved under another work root; resolving cleanly."
+            rm -rf SourcePackages
+          elif [ "$SPM_CHECKOUT_HIT" = true ] \
+            && [ -f SourcePackages/workspace-state.json ] \
+            && check_artifacts; then
+            echo "Verified exact SPM checkout cache hit; skipping -resolvePackageDependencies."
+            exit 0
+          fi
+
+          for attempt in 1 2; do
+            echo "Resolving SPM dependencies (attempt $attempt/2)"
+            "$XCODEBUILD" -resolvePackageDependencies \
+              -workspace iOS.xcworkspace \
+              -scheme "$IOS_APP" \
+              -clonedSourcePackagesDirPath SourcePackages
+            if check_artifacts; then
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."
@@ -149,51 +152,81 @@ jobs:
           echo "SPM binary artifacts are still missing after a clean resolve." >&2
           exit 1
 
-      # A concrete destination makes Xcode include coverage metadata. Do not
-      # boot it; execution happens on independent test runners after packaging.
-      - name: Create build destination
+      # A concrete destination makes Xcode include coverage metadata. On regular
+      # PR/main runs (!extended-ui), we also boot this exact owned simulator in
+      # the background during compilation and run the unit tests on the same VM,
+      # avoiding a second macOS runner allocation, tar/artifact transfer, cold
+      # simulator boot wait, and cold xcodebuild launch.
+      - name: Create owned iOS Simulator
         id: build_simulator
-        env:
-          IOS_SIMULATOR_VERSION: '27.0'
         run: python3 ../scripts/ci/ios_simulator.py
 
       - name: Build app test targets
+        env:
+          EXTENDED_UI: ${{ inputs.extended-ui }}
+          SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
+          SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
-          set -o pipefail
-          schemes=("$IOS_APP")
-          if [ "$IOS_APP" = pitchperfect ]; then schemes+=(pitchperfectlib); fi
-          for scheme in "${schemes[@]}"; do
-            xcodebuild build-for-testing -enableCodeCoverage YES -jobs 2 \
-              -derivedDataPath DerivedData -workspace iOS.xcworkspace \
-              -clonedSourcePackagesDirPath SourcePackages -scheme "$scheme" \
-              -destination '${{ steps.build_simulator.outputs.destination }}' ARCHS=arm64 \
-              CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator | xcpretty --color
-          done
+          set -euo pipefail
+          boot_pid=""
+          cleanup_boot() {
+            if [ -n "$boot_pid" ] && kill -0 "$boot_pid" 2>/dev/null; then
+              kill "$boot_pid" 2>/dev/null || true
+              wait "$boot_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_boot EXIT
+
+          if [ "$EXTENDED_UI" != true ]; then
+            echo "Pre-booting owned simulator $SIMULATOR_UDID in parallel with build-for-testing"
+            xcrun simctl bootstatus "$SIMULATOR_UDID" -b > "$RUNNER_TEMP/sim-boot.log" 2>&1 &
+            boot_pid=$!
+          fi
+
+          # pitchperfect.xcscheme builds and tests both pitchperfectTests and
+          # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES \
+            -derivedDataPath DerivedData -workspace iOS.xcworkspace \
+            -clonedSourcePackagesDirPath SourcePackages \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            -scheme "$IOS_APP" \
+            -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            COMPILER_INDEX_STORE_ENABLE=NO
+
+          if [ -n "$boot_pid" ]; then
+            echo "Waiting for background simulator pre-boot to finish"
+            wait "$boot_pid" || true
+            boot_pid=""
+            cat "$RUNNER_TEMP/sim-boot.log" || true
+          fi
 
       # The behavioural XCUITest suites were migrated to in-process XCTest
       # unit tests (pitchperfectTests / tagmasterTests), which run on every
       # PR above. What remains in the UITests bundles is the residue that
       # needs a real app launch (launch metrics, software keyboard, rotation
-      # hit targets, system sheets, store screenshot capture). Those run only
-      # as the `pitchperfect-ui` / `tagmaster-ui` suites when `extended-ui`
-      # is set (weekly schedule and workflow_dispatch), so this step only
-      # builds the separate pitchperfectUITests scheme on those runs; the
-      # tagmaster scheme already includes tagmasterUITests as a testable.
+      # hit targets, system sheets, store screenshot capture). Those live in
+      # separate *UITests schemes and build/run only when `extended-ui` is set
+      # (weekly schedule and workflow_dispatch).
       #
-      # Do NOT delete the pitchperfectUITests scheme or the tagmasterUITests
-      # target: scripts/release/capture.py builds `-scheme pitchperfectUITests`
-      # (scripts/release/apps.json ios_scheme) and runs
-      # `-only-testing:<app>UITests/StoreScreenshotTests` for both apps, so
-      # release-assets.yml -> release.yml depends on them for store screenshots.
-      - name: Build optional Pitch Perfect UI tests
-        if: inputs.app == 'pitchperfect' && inputs.extended-ui
+      # Do NOT delete the pitchperfectUITests or tagmasterUITests schemes:
+      # scripts/release/capture.py uses them (scripts/release/apps.json
+      # ios_scheme) to run `-only-testing:<app>UITests/StoreScreenshotTests`
+      # for store screenshots.
+      - name: Build optional UI tests
+        if: inputs.extended-ui
+        env:
+          SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
-          set -o pipefail
-          xcodebuild build-for-testing -enableCodeCoverage YES -jobs 2 \
+          set -euo pipefail
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
-            -clonedSourcePackagesDirPath SourcePackages -scheme pitchperfectUITests \
-            -destination '${{ steps.build_simulator.outputs.destination }}' ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator | xcpretty --color
+            -clonedSourcePackagesDirPath SourcePackages \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            -scheme "${IOS_APP}UITests" \
+            -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            COMPILER_INDEX_STORE_ENABLE=NO
 
       - name: Select independent test suites
         id: matrix
@@ -205,13 +238,81 @@ jobs:
           python3 ../scripts/ci/ios_suites.py validate-products --app "$IOS_APP" "${options[@]}"
           echo "matrix=$(python3 ../scripts/ci/ios_suites.py matrix --app "$IOS_APP" "${options[@]}")" >> "$GITHUB_OUTPUT"
 
+      # Standard PR/main path (!extended-ui): run the app's unit suites on this
+      # already-warm VM and pre-booted simulator.
+      - name: Run native suites
+        id: run_suites
+        if: "!inputs.extended-ui"
+        env:
+          SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
+        run: |
+          set -o pipefail
+          for suite in $IOS_SUITES; do
+            echo "::group::$suite"
+            python3 ../scripts/ci/ios_suites.py run "$suite" "$SIMULATOR_DESTINATION" \
+              | tee "$suite-test.log"
+            echo "::endgroup::"
+          done
+
+      - name: Verify actual XCTest results
+        if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
+        run: |
+          read -ra suites <<< "$IOS_SUITES"
+          python3 ../scripts/ci/ios_test_results.py "${suites[@]}"
+
+      - name: Export suite coverage
+        if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
+        run: |
+          for suite in $IOS_SUITES; do
+            if [ -d "$suite-results.xcresult" ]; then
+              xcrun xccov view --report --json "$suite-results.xcresult" > "$suite-coverage.json"
+              xcrun xccov view --report "$suite-results.xcresult" > "$suite-coverage.txt"
+            fi
+          done
+
+      - name: Upload test summaries and diagnostics
+        if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-test-results-${{ inputs.app }}
+          path: |
+            iOS/*-summary.json
+            iOS/*-junit.xml
+            iOS/*-coverage.json
+            iOS/*-coverage.txt
+            iOS/*-test.log
+            iOS/simulator-*.txt
+          retention-days: 14
+
+      - name: Archive raw failure results
+        if: failure() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
+        run: |
+          for suite in $IOS_SUITES; do
+            if [ -d "$suite-results.xcresult" ]; then
+              tar -czf "$suite-xcresults.tgz" "$suite-results.xcresult"
+            fi
+          done
+
+      - name: Upload raw failure results
+        if: failure() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-xcresults-${{ inputs.app }}
+          path: iOS/*-xcresults.tgz
+          retention-days: 7
+
+      # Extended-UI path: package compiled products once and fan out unit + UI
+      # suites across parallel runners in the `suites` job below.
       - name: Package compiled tests
+        if: inputs.extended-ui
         run: |
           xcodebuild -version > xcode-version.txt
           # Tar preserves executable modes and framework symlinks across runners.
           tar -czf ios-test-products.tar.gz -C DerivedData/Build Products
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Upload compiled test products
+        if: inputs.extended-ui
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ios-test-products-${{ inputs.app }}
           path: |
@@ -221,7 +322,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Delete build destination
+      - name: Delete owned iOS Simulator
         if: always() && steps.build_simulator.outputs.udid != ''
         timeout-minutes: 2
         env:
@@ -231,14 +332,13 @@ jobs:
   suites:
     name: iOS tests (${{ matrix.job }})
     needs: build
+    if: inputs.extended-ui
     runs-on: xcode-27
     timeout-minutes: 25
     strategy:
       fail-fast: false
       # Keep this >= the largest per-app job count so no job waits for a
-      # second wave (PRs: one job per app; extended runs add one UI job per
-      # app). GitHub's own macOS concurrency limit still
-      # applies on top of this, so raising it can only help, never hurt.
+      # second wave (extended runs have 2 jobs per app: unit + UI).
       max-parallel: 4
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
     env:
@@ -328,4 +428,3 @@ jobs:
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
-

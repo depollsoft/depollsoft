@@ -138,45 +138,29 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # Cache Gradle dependencies and wrapper for faster builds, and the Android
-      # runtime jars Robolectric downloads into the Maven local repository.
-      - name: Cache Gradle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ~/.m2/repository/org/robolectric
-          key: >-
-            gradle-unit-${{ runner.os }}-${{ hashFiles('**/*.gradle*',
-            '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-unit-${{ runner.os }}-
+      # Setup Gradle with automatic Gradle User Home & build-cache caching
+      # (auto-pruned on success; writes on main, reads on PR branches).
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
 
       # One Gradle invocation. --no-daemon means every extra ./gradlew call
       # pays another JVM start and another full configuration phase, so the
       # unit tests, the coverage report and the release compile checks all go
       # into a single task list.
       #
-      # Shared code runs every module's unit tests (the root alias covers the
-      # libraries too); app-only changes run just the selected apps' modules
-      # and compile just their release variants.
-      #
-      # For each selected app module, verifyRoborazziDebug runs that module's
-      # unit tests once with the screenshot goldens compared (without it the
-      # captures are skipped), and compileDebugAndroidTestKotlin compiles the
-      # device-only tests and the store screenshot capture, which no job runs.
+      # Shared code runs every library module's unit tests and lint; for each
+      # selected app module, verifyRoborazziDebug runs that module's unit tests
+      # once with the screenshot goldens compared (without needing a redundant
+      # :$module:testDebugUnitTest entry), and compileDebugAndroidTestKotlin
+      # compiles the device-only tests and store screenshot capture.
       #
       # Every unit test runs on SDK 35, where a call newer than a module's
       # minSdk can't fail, so lintDebug with -PlintNewApiOnly checks just that
       # (NewApi) for the selected apps, and for the libraries when shared code
-      # changed.
+      # changed. Debug JaCoCo instrumentation is gated behind -PenableCoverage=true
+      # and enabled only on scheduled/manual coverage runs.
       - name: Run unit tests and compile production variants
         env:
-          # Increase Gradle memory for containerized runners
-          GRADLE_OPTS: >-
-            -Xmx2g -XX:MaxMetaspaceSize=512m
-            -XX:+HeapDumpOnOutOfMemoryError
           EVENT_NAME: ${{ github.event_name }}
           SHARED: ${{ needs.changes.outputs.shared }}
           MODULES: ${{ needs.changes.outputs.modules }}
@@ -185,13 +169,8 @@ jobs:
           read -ra modules <<< "$MODULES"
           tasks=()
           if [[ "$SHARED" == true ]]; then
-            tasks+=(testDebugUnitTest)
             for library in DepollSoftCommon DepollSoftCompose PitchPerfectLib depollsoft.lib.kotlin; do
-              tasks+=(":$library:lintDebug")
-            done
-          else
-            for module in "${modules[@]}"; do
-              tasks+=(":$module:testDebugUnitTest")
+              tasks+=(":$library:testDebugUnitTest" ":$library:lintDebug")
             done
           fi
           for module in "${modules[@]}"; do
@@ -209,13 +188,19 @@ jobs:
                 tasks+=(":$module:verifyRoborazziDebug" ":$module:lintDebug") ;;
             esac
           done
-          echo "Gradle tasks: ${tasks[*]}"
+          # Serialize PitchPerfect + TagMaster 2.5 GB Robolectric JVMs on 7.8 GiB
+          # runners while keeping --parallel --max-workers=2 for compiles, lint,
+          # Wear, and all 4 library modules.
+          gradle_args=(-PlintNewApiOnly -PtestMaxParallelForks=1 -PserializeHeavyAppTests=true)
           # Coverage only feeds the scheduled/manual Codecov upload.
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
             tasks+=(jacocoTestReport)
+            gradle_args+=(-PenableCoverage=true)
           fi
-          ./gradlew "${tasks[@]}" -PlintNewApiOnly \
-            --stacktrace --build-cache --console=plain --no-daemon --no-parallel
+          echo "Gradle tasks: ${tasks[*]}"
+          ./gradlew "${tasks[@]}" "${gradle_args[@]}" \
+            "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m" \
+            --parallel --max-workers=2 --stacktrace --build-cache --console=plain --no-daemon
 
       - name: Collect coverage + test metrics
         if: always()

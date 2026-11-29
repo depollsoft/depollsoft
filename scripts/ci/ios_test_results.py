@@ -8,11 +8,48 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+REQUIRED_TARGETS = {
+    'pitchperfect': ('pitchperfectTests', 'pitchperfectlibTests'),
+    'tagmaster': ('tagmasterTests',),
+    'pitchperfect-ui': ('pitchperfectUITests',),
+    'tagmaster-ui': ('tagmasterUITests',),
+}
+
+
 def validate(summary):
     if (summary.get('result') != 'Passed' or summary.get('totalTestCount', 0) <= 0
             or summary.get('passedTests', 0) <= 0 or summary.get('failedTests', 0) != 0
             or summary.get('testFailures')):
         raise ValueError('Tests failed, were skipped, or did not run successfully')
+
+
+def passed_targets(tree):
+    """Return every ancestor bundle/target name that had at least one passed Test Case."""
+    targets = set()
+
+    def visit(node, ancestors):
+        name = node.get('name', '')
+        if node.get('nodeType') == 'Test Case':
+            if node.get('result') == 'Passed':
+                targets.update(ancestors)
+            return
+        normalized = name[:-7] if name.endswith('.xctest') else name
+        next_ancestors = (*ancestors, normalized) if normalized else ancestors
+        for child in node.get('children', []):
+            visit(child, next_ancestors)
+
+    for node in tree.get('testNodes', []):
+        visit(node, ())
+    return sorted(targets)
+
+
+def validate_targets(scheme, tree, required=None):
+    expected = tuple(REQUIRED_TARGETS.get(scheme, ()) if required is None else required)
+    found = set(passed_targets(tree))
+    missing = [target for target in expected if target not in found]
+    if missing:
+        raise ValueError('Missing passing test target(s): ' + ', '.join(missing))
+    return sorted(found)
 
 
 def junit(scheme, tree):
@@ -65,14 +102,16 @@ def main(schemes):
                 '--path', f'{scheme}-results.xcresult', '--compact',
             ], text=True, timeout=60)
             summary = json.loads(raw)
-            Path(f'{scheme}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
             tree = json.loads(subprocess.check_output([
                 os.environ.get('XCRUN', 'xcrun'), 'xcresulttool', 'get', 'test-results', 'tests',
                 '--path', f'{scheme}-results.xcresult', '--compact',
             ], text=True, timeout=60))
             report = junit(scheme, tree)
             report.write(f'{scheme}-junit.xml', encoding='utf-8', xml_declaration=True)
+            summary['passedTargets'] = passed_targets(tree)
+            Path(f'{scheme}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
             validate(summary)
+            validate_targets(scheme, tree)
             if os.environ.get('IOS_MAX_TEST_SECONDS'):
                 check_durations(report, float(os.environ['IOS_MAX_TEST_SECONDS']))
             print(f'{scheme}: {summary["passedTests"]} passed, {summary.get("skippedTests", 0)} skipped')

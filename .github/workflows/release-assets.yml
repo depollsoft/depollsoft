@@ -65,6 +65,9 @@ jobs:
         if: inputs.platform == 'android'
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+      - name: Set up Gradle
+        if: inputs.platform == 'android'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
       - name: Enable KVM for Android capture
         if: inputs.platform == 'android'
         run: |

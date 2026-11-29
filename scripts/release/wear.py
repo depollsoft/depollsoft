@@ -58,7 +58,12 @@ def main():
     circular = 'FLAG_ROUND' in output(*adb, 'shell', 'dumpsys', 'display')
     if circular != (args.shape == 'round'):
         raise ValueError('Emulator display shape does not match requested watch screenshot')
-    run('./gradlew', ':PitchPerfectWear:assembleDebug', cwd=ROOT / 'Android', env=os.environ)
+    gradle_flags = (
+        ['--no-daemon', '--build-cache', '--max-workers=2',
+         '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m']
+        if os.environ.get('CI') == 'true' else []
+    )
+    run('./gradlew', ':PitchPerfectWear:assembleDebug', *gradle_flags, cwd=ROOT / 'Android', env=os.environ)
     run(*adb, 'install', '-r', ROOT / 'Android/PitchPerfectWear/build/outputs/apk/debug/PitchPerfectWear-debug.apk')
     run(*adb, 'shell', 'wm', 'size', '384x384')
     run(*adb, 'shell', 'wm', 'density', '192')

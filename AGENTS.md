@@ -23,12 +23,16 @@ A polyglot monorepo with two mobile apps that share Firebase services, plus a sm
 ### Android (from `Android/`)
 
 ```bash
-./gradlew assembleDebug                      # Build everything
+./gradlew assembleDebug                      # Build everything (uses local Gradle daemon + build cache)
 ./gradlew :PitchPerfect:assembleDebug        # One app (also :TagMaster, :PitchPerfectWear)
-./gradlew test                               # Unit tests for every module
+./gradlew test                               # Unit tests for every module (parallel forks enabled locally)
+./gradlew :TagMaster:verifyRoborazziDebug    # Run unit tests + compare screenshot goldens for one app
 ./gradlew :TagMaster:recordRoborazziDebug    # Re-record a module's screenshot goldens
+./gradlew jacocoTestReport -PenableCoverage=true  # Opt-in debug JaCoCo instrumentation + reports
 ./gradlew connectedDebugAndroidTest          # Device-only instrumentation tests (needs a device or emulator)
 ```
+
+Local Android builds keep the Gradle daemon, build cache, configuration cache, and parallel test forks enabled (`-PtestMaxParallelForks=<n>` overrides fork count). Debug JaCoCo instrumentation is off by default for fast iteration; pass `-PenableCoverage=true` whenever generating JaCoCo reports (CI enables it on scheduled/manual runs).
 
 ### iOS (from `iOS/`)
 
@@ -38,6 +42,12 @@ xcodebuild -workspace iOS.xcworkspace -scheme pitchperfect -configuration Debug 
 xcodebuild -workspace iOS.xcworkspace -scheme tagmaster -configuration Debug build
 xcodebuild test -workspace iOS.xcworkspace -scheme <scheme> -destination 'platform=iOS Simulator,name=<device>'
 ```
+
+For fast local iOS iteration:
+- Keep one simulator booted (`xcrun simctl bootstatus <udid> -b`) and pass `-destination 'platform=iOS Simulator,id=<udid>'` with `-disableAutomaticPackageResolution -skipPackagePluginValidation` after packages are resolved.
+- Split compile and repeated test runs with `build-for-testing` followed by `test-without-building` (and `-only-testing:<Target>/<TestClass>` for targeted loops).
+- Build/test standalone libraries directly via `-project` to bypass workspace SPM manifest parsing (e.g. `xcodebuild test -project pitchperfect/pitchperfectlib/pitchperfectlib.xcodeproj -scheme pitchperfectlib ...` or `-project depolllib/depolllib.xcodeproj -scheme depolllib ...`).
+- `pitchperfect.xcscheme` runs both `pitchperfectTests` and `pitchperfectlibTests`; `tagmaster.xcscheme` runs `tagmasterTests`, while UI tests live in `pitchperfectUITests` and `tagmasterUITests`.
 
 ### API (from `api/`)
 

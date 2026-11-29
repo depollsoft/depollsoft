@@ -83,6 +83,10 @@ class IOSCaptureTests(unittest.TestCase):
             with self.subTest(app=app):
                 calls, timings = self.exercise(app)
                 self.assertEqual(sum('build-for-testing' in c for c in calls), 1)
+                build_call = next(c for c in calls if 'build-for-testing' in c)
+                self.assertNotIn('-jobs', build_call)
+                self.assertIn('COMPILER_INDEX_STORE_ENABLE=NO', build_call)
+                self.assertEqual(build_call[build_call.index('-scheme') + 1], f'{app}UITests')
                 self.assertEqual(sum('test-without-building' in c for c in calls), 4)
                 self.assertFalse(any('erase' in c for c in calls))
                 self.assertEqual([t['stage'] for t in timings],

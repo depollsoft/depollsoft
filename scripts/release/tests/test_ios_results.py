@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
-from ios_test_results import check_durations, junit, validate
+from ios_test_results import check_durations, junit, passed_targets, validate, validate_targets
 
 
 class XcodeResultTests(unittest.TestCase):
@@ -52,3 +52,23 @@ class XcodeResultTests(unittest.TestCase):
             check_durations(junit('app', tree), 30)
         tree['testNodes'][0]['durationInSeconds'] = 2.5
         check_durations(junit('app', tree), 30)
+
+    def test_pitchperfect_requires_both_app_and_lib_test_targets(self):
+        app_only = {'testNodes': [{'nodeType': 'Test Plan', 'name': 'Test Scheme Action', 'children': [
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectTests.xctest', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testApp', 'result': 'Passed'},
+            ]},
+        ]}]}
+        self.assertEqual(passed_targets(app_only), ['Test Scheme Action', 'pitchperfectTests'])
+        with self.assertRaisesRegex(ValueError, 'pitchperfectlibTests'):
+            validate_targets('pitchperfect', app_only)
+
+        both = {'testNodes': [{'nodeType': 'Test Plan', 'name': 'Test Scheme Action', 'children': [
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectTests', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testApp', 'result': 'Passed'},
+            ]},
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectlibTests.xctest', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testLib', 'result': 'Passed'},
+            ]},
+        ]}]}
+        self.assertIn('pitchperfectlibTests', validate_targets('pitchperfect', both))

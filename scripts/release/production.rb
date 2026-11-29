@@ -183,11 +183,19 @@ platform :android do
       %w[ANDROID_UPLOAD_KEYSTORE_PATH ANDROID_UPLOAD_KEYSTORE_PASSWORD ANDROID_UPLOAD_KEY_ALIAS ANDROID_UPLOAD_KEY_PASSWORD].each do |name|
         UI.user_error!("Missing #{name}") if ENV[name].to_s.empty?
       end
-      gradle(task: ":#{target[:module]}:bundleRelease", project_dir: '.', properties: {
-        'DEPOLLSOFT_RELEASE_APP' => target[:module],
-        'DEPOLLSOFT_RELEASE_VERSION' => version.fetch('version'),
-        'DEPOLLSOFT_RELEASE_BUILD' => target[:build],
-      })
+      ci = ENV['CI'] == 'true'
+      gradle_options = {
+        task: ":#{target[:module]}:bundleRelease",
+        flags: ci ? '--no-daemon --build-cache --max-workers=2' : '--build-cache',
+        project_dir: '.',
+        properties: {
+          'DEPOLLSOFT_RELEASE_APP' => target[:module],
+          'DEPOLLSOFT_RELEASE_VERSION' => version.fetch('version'),
+          'DEPOLLSOFT_RELEASE_BUILD' => target[:build],
+        },
+      }
+      gradle_options[:system_properties] = {'org.gradle.jvmargs' => '-Xmx2g -XX:MaxMetaspaceSize=512m'} if ci
+      gradle(**gradle_options)
       with_play_submission_diagnostics(File.join(RELEASE_ROOT, 'build/release/play-upload-error.json')) do
         upload_to_play_store(
           package_name: package, json_key: key, track: target[:track], release_status: 'completed',
