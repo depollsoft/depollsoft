@@ -457,10 +457,47 @@ final class TMDuoTests: TMBehaviorTestCase {
         let presentation = try XCTUnwrap(sheet.popoverPresentationController)
         sheet.dismiss(animated: false)
         presentation.delegate?.presentationControllerDidDismiss?(presentation)
-        spinUntil("the tap clears the request") { !model.actionsPresented }
-        spinUntil("the sheet finishes dismissing") { !(TMPresentingAnchor.top(host) is UIAlertController) }
+        XCTAssertFalse(model.actionsPresented, "The tap clears the request")
+        spinUntil("the sheet goes") { !(TMPresentingAnchor.top(host) is UIAlertController) }
         settle()
         XCTAssertFalse(TMPresentingAnchor.top(host) is UIAlertController, "and the sheet doesn't come back")
+    }
+
+    /// A sheet tapped away clears the request in the model, but SwiftUI hands that to the
+    /// control a moment later. A layout pass in between, or a control whose shell has gone
+    /// and so never hears, must not put the sheet back up.
+    func testASheetTappedAwayStaysDownHoweverSoonItsControlIsLaidOut() throws {
+        seedCachedTag(id: 1809)
+        let router = TMRouter()
+        let host = UIHostingController(rootView: TMRootView(router: router))
+        host.traitOverrides.horizontalSizeClass = .compact
+        host.traitOverrides.verticalSizeClass = .regular
+        mount(host, size: TMDuoTests.outer)
+        router.showTag(1809, source: nil)
+        settle()
+        let model = try XCTUnwrap(router.path.last?.tagModel)
+        spinUntil("the tag loads") { model.tag != nil }
+        model.showActions()
+        spinUntil("the actions sheet comes up") { TMPresentingAnchor.top(host) is UIAlertController }
+        let sheet = try XCTUnwrap(TMPresentingAnchor.top(host) as? UIAlertController)
+        let control = try XCTUnwrap(descendants(of: window) { ($0 as? TMPresentingAnchor)?.presented === sheet }.first
+                                    as? TMPresentingAnchor)
+        let presentation = try XCTUnwrap(sheet.popoverPresentationController)
+        sheet.dismiss(animated: false)
+        presentation.delegate?.presentationControllerDidDismiss?(presentation)
+        XCTAssertFalse(model.actionsPresented, "The tap clears the request")
+        // The layout pass, before SwiftUI has updated the control.
+        control.sync()
+        XCTAssertNil(control.presented, "The control presents nothing new")
+        spinUntil("the sheet goes") { !(TMPresentingAnchor.top(host) is UIAlertController) }
+        settle()
+        XCTAssertFalse(TMPresentingAnchor.top(host) is UIAlertController, "and it stays down")
+
+        // And the button still opens it again.
+        model.showActions()
+        spinUntil("the actions sheet comes up again") { TMPresentingAnchor.top(host) is UIAlertController }
+        TMPresentingAnchor.top(host).dismiss(animated: false)
+        model.actionsPresented = false
     }
 
     // MARK: - Tabletop: the music stand

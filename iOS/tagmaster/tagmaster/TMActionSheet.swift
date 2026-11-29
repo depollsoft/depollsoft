@@ -74,7 +74,13 @@ final class TMPresentingAnchor: UIView {
         }
     }
 
-    func forget() { presented = nil }
+    /// What was presented closed itself (a tap outside, a swipe, its own Done). The request
+    /// goes with it: SwiftUI hands over the cleared one a moment later, and a layout pass
+    /// before then, or a copy whose shell has gone and never hears, would present it again.
+    func closed() {
+        presented = nil
+        wanted = false
+    }
 
     /// Takes over one already up and hangs it from here, the copy on screen: a popover
     /// re-laid (the Duo folding, a window resizing) places itself from its source view,
@@ -144,7 +150,7 @@ struct TMActionSheet: UIViewRepresentable {
             // Every sheet holds its closer, a centred card too: one opened on a closed Duo
             // and left up while it opens becomes a popover there, which a tap outside closes.
             let closer = Closer { [weak anchor] in
-                anchor?.forget()
+                anchor?.closed()
                 binding.wrappedValue = false
             }
             objc_setAssociatedObject(sheet, &TMActionSheet.closerKey, closer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -192,7 +198,7 @@ struct TMShareSheet: UIViewRepresentable {
         let binding = $isPresented
         let coordinator = context.coordinator
         coordinator.dismissed = { [weak anchor] in
-            anchor?.forget()
+            anchor?.closed()
             binding.wrappedValue = false
         }
         let items = items
@@ -200,7 +206,7 @@ struct TMShareSheet: UIViewRepresentable {
         anchor.make = { anchor in
             let controller = TMShareSheet.makeController(items)
             (controller as? UIActivityViewController)?.completionWithItemsHandler = { _, _, _, _ in
-                anchor.forget()
+                anchor.closed()
                 binding.wrappedValue = false
             }
             controller.popoverPresentationController?.delegate = coordinator
