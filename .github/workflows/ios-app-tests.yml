@@ -173,11 +173,11 @@ jobs:
       # the unit tests right after building, avoiding a second macOS runner
       # allocation, tar/artifact transfer, and cold xcodebuild launch.
       # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
-      # settled, cleanly shut down simulator template via actions/cache so jobs
-      # skip the ~4m first-boot Data Migration and background Spotlight/indexing
-      # storm. Keep the simulator shut down during build-for-testing: booting
-      # it concurrently with xcodebuild on a 14 GiB / 3-vCPU VM causes heavy
-      # memory swap-thrashing that inflates builds from ~3m to 9m+.
+      # cleanly shut down simulator template via actions/cache so jobs skip the
+      # ~4m first-boot Data Migration. Keep the simulator shut down during
+      # build-for-testing: booting it concurrently with xcodebuild on a 14 GiB /
+      # 3-vCPU VM causes heavy memory swap-thrashing that inflates builds from
+      # ~2.5m to 9m+.
       - name: Resolve simulator template key
         id: sim_key
         if: runner.environment == 'github-hosted'
@@ -188,7 +188,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/depollsoft-sim-template
-          key: sim-template-v3-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
+          key: sim-template-v1-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
 
       - name: Prepare iOS Simulator
         id: build_simulator

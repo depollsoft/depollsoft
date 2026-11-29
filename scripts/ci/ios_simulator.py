@@ -188,75 +188,12 @@ def quiet_background_daemons(udid):
     # synchronous `launchctl bootout`, which regularly blocks past timeout on iOS 27.
     script = 'for s in "$@"; do launchctl disable "system/$s" 2>/dev/null || true; done'
     try:
-        started = time.monotonic()
         subprocess.run(
             [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
-            capture_output=True, text=True, timeout=30,
-        )
-        print(
-            f'Disabled {len(QUIET_SIMULATOR_DAEMONS)} noisy simulator daemons in '
-            f'{time.monotonic() - started:.1f}s',
-            flush=True,
+            capture_output=True, text=True, timeout=15,
         )
     except (subprocess.SubprocessError, OSError) as error:
         print(f'Simulator background daemon quieting skipped: {error}', flush=True)
-
-
-def _simulator_cpu_percent():
-    """Return total %CPU used by simulator runtime processes on this host."""
-    try:
-        output = subprocess.check_output(['ps', '-axo', '%cpu=,comm='], text=True, timeout=15)
-    except subprocess.TimeoutExpired:
-        return float('inf')
-    except (subprocess.SubprocessError, OSError):
-        return None
-    total = 0.0
-    for line in output.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        cpu_str, comm = parts
-        if ('CoreSimulator' in comm or 'SimRuntime' in comm or '.simruntime/' in comm
-                or 'launchd_sim' in comm):
-            try:
-                total += float(cpu_str)
-            except ValueError:
-                pass
-    return total
-
-
-def _wait_for_template_settle(udid):
-    """Wait for first-boot simulator background indexing to settle before caching."""
-    min_settle = int(os.environ.get('IOS_TEMPLATE_SETTLE_SECONDS', '15'))
-    if min_settle <= 0:
-        return
-    max_settle = max(min_settle, int(os.environ.get('IOS_TEMPLATE_MAX_SETTLE_SECONDS', '180')))
-    idle_threshold = float(os.environ.get('IOS_TEMPLATE_IDLE_CPU', '25.0'))
-    started = time.monotonic()
-    time.sleep(min_settle)
-    consecutive_idle = 0
-    last_cpu = None
-    while time.monotonic() - started < max_settle:
-        last_cpu = _simulator_cpu_percent()
-        if last_cpu is None:
-            break
-        if last_cpu <= idle_threshold:
-            consecutive_idle += 1
-            if consecutive_idle >= 3:
-                print(
-                    f'Simulator template settled after {time.monotonic() - started:.0f}s '
-                    f'(sim CPU {last_cpu:.1f}%)',
-                    flush=True,
-                )
-                quiet_background_daemons(udid)
-                return
-        else:
-            consecutive_idle = 0
-        time.sleep(5)
-    elapsed = time.monotonic() - started
-    cpu_note = f' (sim CPU {last_cpu:.1f}%)' if last_cpu is not None and last_cpu != float('inf') else ''
-    print(f'Simulator template settle finished after {elapsed:.0f}s{cpu_note}', flush=True)
-    quiet_background_daemons(udid)
 
 
 def boot(udid):
@@ -524,7 +461,9 @@ def prepare_from_template(template_dir):
     try:
         print(f'Seeding pre-booted simulator template {udid} ({model}, {runtime_build})', flush=True)
         boot(udid)
-        _wait_for_template_settle(udid)
+        settle = int(os.environ.get('IOS_TEMPLATE_SETTLE_SECONDS', '15'))
+        if settle > 0:
+            time.sleep(settle)
         try:
             shutdown(udid, timeout=180)
             stopped = _wait_for_device(udid, predicate=lambda d: d.get('state') == 'Shutdown', timeout=60)

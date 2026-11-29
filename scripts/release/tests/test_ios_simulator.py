@@ -487,28 +487,3 @@ class SimulatorCleanupTests(unittest.TestCase):
             text = output_file.read_text()
             self.assertIn(f'udid={seeded_udid}\n', text)
             self.assertIn('template_hit=false\n', text)
-
-    def test_wait_for_template_settle_waits_for_consecutive_idle_samples(self):
-        # Busy -> ps timeout (inf) -> idle -> idle -> idle => settles after 3 consecutive idle checks.
-        with patch.dict('os.environ', {
-            'IOS_TEMPLATE_SETTLE_SECONDS': '1',
-            'IOS_TEMPLATE_MAX_SETTLE_SECONDS': '120',
-            'IOS_TEMPLATE_IDLE_CPU': '25.0',
-        }, clear=False), \
-             patch('ios_simulator.quiet_background_daemons') as quiet, \
-             patch('ios_simulator._simulator_cpu_percent', side_effect=[85.0, float('inf'), 10.0, 8.0, 5.0]) as cpu, \
-             patch('ios_simulator.time.sleep') as sleep:
-            ios_simulator._wait_for_template_settle('SEED-1')
-        quiet.assert_called_once_with('SEED-1')
-        self.assertEqual(cpu.call_count, 5)
-        self.assertEqual(sleep.call_count, 5)  # 1 initial + 4 intervals before 3rd idle sample
-
-    def test_simulator_cpu_percent_sums_only_simulator_processes(self):
-        ps_out = (
-            ' 45.2 /Library/Developer/CoreSimulator/Volumes/iOS_24A/iOS.simruntime/Contents/Resources/RuntimeRoot/usr/libexec/spotlightknowledged\n'
-            ' 12.8 /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS.simruntime/sbin/launchd_sim\n'
-            ' 99.0 /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend\n'
-        )
-        with patch('ios_simulator.subprocess.check_output', return_value=ps_out):
-            total = ios_simulator._simulator_cpu_percent()
-        self.assertAlmostEqual(total, 58.0, places=1)
