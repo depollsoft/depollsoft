@@ -236,6 +236,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
       # Only the modules of the apps this PR changes; shared code builds all.
       # PitchPerfectLicense has no private flavour and is never previewed.
@@ -532,6 +534,7 @@ jobs:
               rm -rf "$archive"
               if xcodebuild archive \
                 -quiet \
+                -jobs 2 \
                 -workspace iOS.xcworkspace \
                 -clonedSourcePackagesDirPath SourcePackages \
                 -disableAutomaticPackageResolution -skipPackagePluginValidation \

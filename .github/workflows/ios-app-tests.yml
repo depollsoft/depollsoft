@@ -153,39 +153,26 @@ jobs:
           exit 1
 
       # A concrete destination makes Xcode include coverage metadata. On regular
-      # PR/main runs (!extended-ui), we also boot this exact owned simulator in
-      # the background during compilation and run the unit tests on the same VM,
-      # avoiding a second macOS runner allocation, tar/artifact transfer, cold
-      # simulator boot wait, and cold xcodebuild launch.
+      # PR/main runs (!extended-ui), we reuse this exact owned simulator and VM
+      # to run the unit tests right after building, avoiding a second macOS
+      # runner allocation, tar/artifact transfer, and cold xcodebuild launch.
+      # Do NOT overlap `simctl bootstatus -b` with `build-for-testing`: live
+      # xcode-27 runs showed concurrent iOS 27 simulator Data Migration stalls
+      # CoreSimulator/xcodebuild by 6-10 minutes.
       - name: Create owned iOS Simulator
         id: build_simulator
         run: python3 ../scripts/ci/ios_simulator.py
 
       - name: Build app test targets
         env:
-          EXTENDED_UI: ${{ inputs.extended-ui }}
-          SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
           set -euo pipefail
-          boot_pid=""
-          cleanup_boot() {
-            if [ -n "$boot_pid" ] && kill -0 "$boot_pid" 2>/dev/null; then
-              kill "$boot_pid" 2>/dev/null || true
-              wait "$boot_pid" 2>/dev/null || true
-            fi
-          }
-          trap cleanup_boot EXIT
-
-          if [ "$EXTENDED_UI" != true ]; then
-            echo "Pre-booting owned simulator $SIMULATOR_UDID in parallel with build-for-testing"
-            xcrun simctl bootstatus "$SIMULATOR_UDID" -b > "$RUNNER_TEMP/sim-boot.log" 2>&1 &
-            boot_pid=$!
-          fi
-
           # pitchperfect.xcscheme builds and tests both pitchperfectTests and
           # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
-          xcodebuild build-for-testing -quiet -enableCodeCoverage YES \
+          # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
+          # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
@@ -193,13 +180,6 @@ jobs:
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
             COMPILER_INDEX_STORE_ENABLE=NO
-
-          if [ -n "$boot_pid" ]; then
-            echo "Waiting for background simulator pre-boot to finish"
-            wait "$boot_pid" || true
-            boot_pid=""
-            cat "$RUNNER_TEMP/sim-boot.log" || true
-          fi
 
       # The behavioural XCUITest suites were migrated to in-process XCTest
       # unit tests (pitchperfectTests / tagmasterTests), which run on every
@@ -219,7 +199,7 @@ jobs:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
           set -euo pipefail
-          xcodebuild build-for-testing -quiet -enableCodeCoverage YES \
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
