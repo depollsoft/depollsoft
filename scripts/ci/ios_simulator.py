@@ -165,43 +165,26 @@ QUIET_SIMULATOR_DAEMONS = (
     'com.apple.intelligencecontextd',
     'com.apple.calaccessd',
     'com.apple.spotlightknowledged',
-    'com.apple.spotlightknowledged.updater',
-    'com.apple.corespotlightservice',
     'com.apple.photoanalysisd',
     'com.apple.mediaanalysisd',
     'com.apple.suggestd',
     'com.apple.siriinferenced',
-    'com.apple.fitnesscoachingd',
-    'com.apple.fitnessintelligenced',
-    'com.apple.triald',
-    'com.apple.linkd',
-    'com.apple.amsengagementd',
-    'com.apple.appstored',
-    'com.apple.swcd',
 )
 
 
 def quiet_background_daemons(udid):
     """Best-effort stop of heavy simulator indexers that starve 3-core CI VMs."""
     xcrun = os.environ.get('XCRUN', 'xcrun')
-    # Disable respawn and SIGKILL immediately; unlike `launchctl bootout`,
-    # `launchctl kill SIGKILL` does not block waiting for busy daemons to exit.
     script = (
         'for s in "$@"; do '
-        'launchctl disable "system/$s" 2>/dev/null || true; '
-        'launchctl kill SIGKILL "system/$s" 2>/dev/null || true; '
-        'done'
+        '(launchctl disable "system/$s" 2>/dev/null || true; '
+        'launchctl bootout "system/$s" 2>/dev/null || launchctl remove "$s" 2>/dev/null || true) & '
+        'done; wait'
     )
     try:
-        started = time.monotonic()
         subprocess.run(
             [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
             capture_output=True, text=True, timeout=15,
-        )
-        print(
-            f'Quieted {len(QUIET_SIMULATOR_DAEMONS)} simulator background daemons in '
-            f'{time.monotonic() - started:.1f}s',
-            flush=True,
         )
     except (subprocess.SubprocessError, OSError) as error:
         print(f'Simulator background daemon quieting skipped: {error}', flush=True)
