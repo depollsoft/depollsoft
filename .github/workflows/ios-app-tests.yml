@@ -25,11 +25,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       # The image's simulator runtime; it has no iOS 27.1 (iPhone Duo) runtime.
-      # Leave IOS_SIMULATOR_DEVICE unset so ios_simulator.py can reuse a stock
-      # compact Shutdown iPhone (e.g. iPhone 17e) on ephemeral GitHub-hosted VMs
-      # instead of running simctl create for iPhone SE 3rd gen (not pre-installed
-      # on xcode-27). Tests that check 375x667 layout size their own windows.
+      # On GitHub-hosted VMs we cache a pre-booted, cleanly shut down simulator
+      # template keyed on Xcode + runtime build + device type so subsequent jobs
+      # skip the ~4m first-boot Data Migration and background Spotlight settle.
       IOS_SIMULATOR_VERSION: '27.0'
+      IOS_SIMULATOR_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
       IOS_APP: ${{ inputs.app }}
       IOS_SUITES: ${{ inputs.app }}
       IOS_MAX_TEST_SECONDS: '30'
@@ -169,12 +169,31 @@ jobs:
       # PR/main runs (!extended-ui), we reuse this exact simulator and VM to run
       # the unit tests right after building, avoiding a second macOS runner
       # allocation, tar/artifact transfer, and cold xcodebuild launch.
-      # Do NOT overlap `simctl bootstatus -b` with `build-for-testing`: live
-      # xcode-27 runs showed concurrent iOS 27 simulator Data Migration stalls
-      # CoreSimulator/xcodebuild by 6-10 minutes.
+      # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
+      # cleanly shut down simulator template via actions/cache so jobs skip the
+      # ~4m first-boot Data Migration and background Spotlight/LaunchServices
+      # settling. The simulator stays shut down during build-for-testing to avoid
+      # CoreSimulator contention, then boots cleanly in ~30s for Run native suites.
+      - name: Resolve simulator template key
+        id: sim_key
+        if: runner.environment == 'github-hosted'
+        run: python3 ../scripts/ci/ios_simulator.py --template-key
+
+      - name: Cache pre-booted iOS Simulator
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/depollsoft-sim-template
+          key: sim-template-v1-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
+
       - name: Prepare iOS Simulator
         id: build_simulator
-        run: python3 ../scripts/ci/ios_simulator.py
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
+            python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
+          else
+            python3 ../scripts/ci/ios_simulator.py
+          fi
 
       - name: Build app test targets
         env:
@@ -351,11 +370,11 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       # The image's simulator runtime; it has no iOS 27.1 (iPhone Duo) runtime.
-      # Leave IOS_SIMULATOR_DEVICE unset so ios_simulator.py can reuse a stock
-      # compact Shutdown iPhone (e.g. iPhone 17e) on ephemeral GitHub-hosted VMs
-      # instead of running simctl create for iPhone SE 3rd gen (not pre-installed
-      # on xcode-27). Tests that check 375x667 layout size their own windows.
+      # On GitHub-hosted VMs we cache a pre-booted, cleanly shut down simulator
+      # template keyed on Xcode + runtime build + device type so subsequent jobs
+      # skip the ~4m first-boot Data Migration and background Spotlight settle.
       IOS_SIMULATOR_VERSION: '27.0'
+      IOS_SIMULATOR_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
       IOS_MAX_TEST_SECONDS: ${{ matrix.timeout }}
       # Space-separated suites that share this runner (scripts/ci/ios_suites.py JOBS).
       IOS_SUITES: ${{ matrix.suites }}
@@ -376,9 +395,29 @@ jobs:
           diff -u xcode-version.txt <(xcodebuild -version)
           mkdir -p DerivedData/Build
           tar -xzf ios-test-products.tar.gz -C DerivedData/Build
+      - name: Show Xcode version
+        id: xcode
+        run: |
+          XCODE_VERSION=$(xcodebuild -version | head -1 | sed 's/Xcode //')
+          echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Resolve simulator template key
+        id: sim_key
+        if: runner.environment == 'github-hosted'
+        run: python3 ../scripts/ci/ios_simulator.py --template-key
+      - name: Cache pre-booted iOS Simulator
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/depollsoft-sim-template
+          key: sim-template-v1-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
       - name: Prepare iOS Simulator
         id: simulator
-        run: python3 ../scripts/ci/ios_simulator.py
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
+            python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
+          else
+            python3 ../scripts/ci/ios_simulator.py
+          fi
       - name: Run native suites
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}

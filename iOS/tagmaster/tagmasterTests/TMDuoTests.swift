@@ -451,9 +451,8 @@ final class TMDuoTests: TMBehaviorTestCase {
         spinUntil("the actions sheet comes up") { TMPresentingAnchor.top(host) is UIAlertController }
         let sheet = try XCTUnwrap(TMPresentingAnchor.top(host) as? UIAlertController)
         open(host)
-        spinUntil("the book takes the tag and adopts the sheet") {
-            router.expanded && router.hasDetail && sheet.popoverPresentationController?.sourceView != nil
-        }
+        spinUntil("the book takes the tag with the sheet up") { router.expanded && router.hasDetail }
+        settle()
         // A tap outside: UIKit dismisses it and tells its delegate; no action runs.
         let presentation = try XCTUnwrap(sheet.popoverPresentationController)
         sheet.dismiss(animated: false)

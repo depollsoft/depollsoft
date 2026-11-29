@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
+import ios_simulator
 from ios_simulator import (
     boot, shutdown, delete, clean_abandoned, owner_identity, has_live_owner,
     process_identity, main, cli, device_rank, is_reusable_device,
@@ -310,3 +311,124 @@ class SimulatorCleanupTests(unittest.TestCase):
             with patch('ios_simulator.REGISTRY', registry), \
                  patch('ios_simulator.process_identity', return_value=None):
                 self.assertFalse(has_live_owner('exited'))
+
+    def test_template_key_writes_runtime_build_and_short_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output_file = Path(directory) / 'github_output.txt'
+            devices = {
+                'devices': {
+                    'com.apple.CoreSimulator.SimRuntime.iOS-27-0': [
+                        {'udid': 'u1', 'name': 'iPhone 17e', 'state': 'Shutdown',
+                         'isAvailable': True,
+                         'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-17e'},
+                    ]
+                }
+            }
+            runtimes = {
+                'runtimes': [
+                    {'identifier': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0',
+                     'buildversion': '24A94232'}
+                ]
+            }
+
+            def fake_check_output(cmd, **kwargs):
+                if '--show-sdk-version' in cmd:
+                    return '27.1\n'
+                if 'runtimes' in cmd:
+                    return json.dumps(runtimes)
+                return json.dumps(devices)
+
+            env = {
+                'GITHUB_OUTPUT': str(output_file),
+                'IOS_SIMULATOR_VERSION': '27.0',
+                'IOS_SIMULATOR_DEVICE': 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation',
+            }
+            with patch.dict('os.environ', env, clear=False), \
+                 patch('ios_simulator.subprocess.check_output', side_effect=fake_check_output):
+                ios_simulator.cli(['--template-key'])
+
+            text = output_file.read_text()
+            self.assertIn('runtime_id=com.apple.CoreSimulator.SimRuntime.iOS-27-0\n', text)
+            self.assertIn('runtime_build=24A94232\n', text)
+            self.assertIn('device_type=iPhone-SE-3rd-generation\n', text)
+
+    def test_prepare_from_template_restores_cached_device_and_restarts_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            template_dir = root / 'template'
+            devices_dir = root / 'Devices'
+            registry = root / 'registry'
+            output_file = root / 'github_output.txt'
+
+            udid = 'CACHED-UDID-1234'
+            (template_dir / udid).mkdir(parents=True)
+            (template_dir / udid / 'device.plist').write_bytes(plistlib.dumps({'UDID': udid}))
+            (template_dir / 'template.json').write_text(json.dumps({
+                'udid': udid,
+                'runtime': 'com.apple.CoreSimulator.SimRuntime.iOS-27-0',
+                'runtime_build': '24A94232',
+                'device_type': 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation',
+            }))
+
+            with patch.dict('os.environ', {
+                'GITHUB_OUTPUT': str(output_file),
+                'IOS_SIMULATOR_DEVICES_DIR': str(devices_dir),
+            }, clear=False), \
+                 patch('ios_simulator.REGISTRY', registry), \
+                 patch('ios_simulator.resolve_runtime_and_model', return_value=(
+                     'com.apple.CoreSimulator.SimRuntime.iOS-27-0',
+                     '24A94232',
+                     'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation',
+                     [],
+                 )), \
+                 patch('ios_simulator._restart_core_simulator_service') as restart, \
+                 patch('ios_simulator._wait_for_device', return_value={'udid': udid, 'isAvailable': True}), \
+                 patch('ios_simulator.owner_identity', return_value={'pid': 10, 'started': 'now'}):
+                ios_simulator.prepare_from_template(template_dir)
+
+            restart.assert_called_once()
+            self.assertTrue((devices_dir / udid / 'device.plist').is_file())
+            self.assertTrue((registry / f'{udid}.json').is_file())
+            text = output_file.read_text()
+            self.assertIn(f'udid={udid}\n', text)
+            self.assertIn('template_hit=true\n', text)
+            self.assertIn('created=true\n', text)
+
+    def test_prepare_from_template_seeds_on_miss_and_stages_shutdown_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            template_dir = root / 'template'
+            devices_dir = root / 'Devices'
+            output_file = root / 'github_output.txt'
+            seeded_udid = 'SEEDED-UDID-5678'
+            (devices_dir / seeded_udid).mkdir(parents=True)
+            (devices_dir / seeded_udid / 'device.plist').write_bytes(plistlib.dumps({'UDID': seeded_udid}))
+
+            with patch.dict('os.environ', {
+                'GITHUB_OUTPUT': str(output_file),
+                'IOS_SIMULATOR_DEVICES_DIR': str(devices_dir),
+                'IOS_TEMPLATE_SETTLE_SECONDS': '0',
+            }, clear=False), \
+                 patch('ios_simulator.resolve_runtime_and_model', return_value=(
+                     'com.apple.CoreSimulator.SimRuntime.iOS-27-0',
+                     '24A94232',
+                     'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation',
+                     [],
+                 )), \
+                 patch('ios_simulator.create', return_value=seeded_udid) as create_mock, \
+                 patch('ios_simulator.boot') as boot_mock, \
+                 patch('ios_simulator.shutdown') as shutdown_mock, \
+                 patch('ios_simulator._wait_for_device', return_value={'udid': seeded_udid, 'state': 'Shutdown'}), \
+                 patch('ios_simulator.owner_identity', return_value={'pid': 10, 'started': 'now'}):
+                ios_simulator.prepare_from_template(template_dir)
+
+            create_mock.assert_called_once()
+            boot_mock.assert_called_once_with(seeded_udid)
+            shutdown_mock.assert_called_once_with(seeded_udid)
+            self.assertTrue((template_dir / seeded_udid / 'device.plist').is_file())
+            meta = json.loads((template_dir / 'template.json').read_text())
+            self.assertEqual(meta['udid'], seeded_udid)
+            self.assertEqual(meta['runtime_build'], '24A94232')
+            text = output_file.read_text()
+            self.assertIn(f'udid={seeded_udid}\n', text)
+            self.assertIn('template_hit=false\n', text)

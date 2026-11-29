@@ -6,9 +6,11 @@ import json
 import plistlib
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 
 
@@ -261,12 +263,205 @@ def main(reuse_existing=None):
     print(f'Created {name}: {udid} ({model}, {runtime})')
 
 
+def _devices_root():
+    override = os.environ.get('IOS_SIMULATOR_DEVICES_DIR')
+    if override:
+        return Path(override)
+    return Path.home() / 'Library/Developer/CoreSimulator/Devices'
+
+
+def _copy_device_dir(src, dst):
+    # APFS copy-on-write clone (-cR) copies a ~900 MB simulator folder in <0.5s
+    # while keeping the cached template immutable; fall back if non-APFS.
+    result = subprocess.run(['cp', '-cR', str(src), str(dst)],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, symlinks=True)
+
+
+def _find_device(udid, xcrun=None):
+    xcrun = xcrun or os.environ.get('XCRUN', 'xcrun')
+    devices = json.loads(subprocess.check_output(
+        [xcrun, 'simctl', 'list', 'devices', '-j'], text=True, timeout=60))['devices']
+    for available in devices.values():
+        for device in available:
+            if device.get('udid') == udid:
+                return device
+    return None
+
+
+def _restart_core_simulator_service():
+    subprocess.run(['killall', '-9', 'com.apple.CoreSimulator.CoreSimulatorService'],
+                   check=False, capture_output=True, text=True, timeout=15)
+
+
+def _wait_for_device(udid, *, predicate, timeout=20, interval=0.5, xcrun=None):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            device = _find_device(udid, xcrun=xcrun)
+        except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
+            device = None
+        if device is not None and predicate(device):
+            return device
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(interval)
+
+
+def resolve_runtime_and_model():
+    xcrun = os.environ.get('XCRUN', 'xcrun')
+
+    def output(*args):
+        return subprocess.check_output([xcrun, *args], text=True, timeout=60).strip()
+
+    sdk = tuple(map(int, output('--sdk', 'iphonesimulator', '--show-sdk-version').split('.')))[:2]
+    requested = os.environ.get('IOS_SIMULATOR_VERSION') or None
+    devices = json.loads(output('simctl', 'list', 'devices', 'available', '-j'))['devices']
+    runtimes_raw = json.loads(output('simctl', 'list', 'runtimes', '-j')).get('runtimes', [])
+    build_by_id = {r.get('identifier'): r.get('buildversion') for r in runtimes_raw if r.get('identifier')}
+
+    runtimes = []
+    for runtime, available in devices.items():
+        # Plain iOS runtimes only (…SimRuntime.iOS-27-0). Images can also carry a
+        # device-specific runtime such as …iOS-27-1-iPhone19-…, which only its own
+        # device type can use.
+        match = re.fullmatch(r'.*\.iOS-(\d+)-(\d+)(?:-\d+)?', runtime)
+        if not match:
+            continue
+        version = (int(match[1]), int(match[2]))
+        if requested and version != tuple(map(int, requested.split('.')))[:2]:
+            continue
+        if version > sdk:
+            continue
+        iphones = [device for device in available
+                   if device.get('isAvailable') and '.iPhone-' in device.get('deviceTypeIdentifier', '')]
+        if iphones:
+            runtimes.append((version, runtime, iphones))
+    if not runtimes:
+        raise RuntimeError('No available iPhone runtime supported by the selected Xcode')
+    _, runtime, iphones = max(runtimes)
+    requested_model = os.environ.get('IOS_SIMULATOR_DEVICE') or None
+    default_model = max((device['deviceTypeIdentifier'] for device in iphones), key=device_rank)
+    model = requested_model or default_model
+    runtime_build = build_by_id.get(runtime) or runtime.rsplit('.', 1)[-1]
+    return runtime, runtime_build, model, iphones
+
+
+def template_key():
+    runtime, runtime_build, model, _ = resolve_runtime_and_model()
+    short_device = model.rsplit('.', 1)[-1]
+    with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+        stream.write(
+            f'runtime_id={runtime}\n'
+            f'runtime_build={runtime_build}\n'
+            f'device_type={short_device}\n'
+        )
+    print(f'Simulator template key: {runtime} ({runtime_build}), {short_device}', flush=True)
+
+
+def prepare_from_template(template_dir):
+    template_path = Path(template_dir)
+    runtime, runtime_build, model, _ = resolve_runtime_and_model()
+    devices_root = _devices_root()
+    meta_path = template_path / 'template.json'
+
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text())
+            udid = meta.get('udid', '')
+            src = template_path / udid
+            if (udid
+                    and meta.get('runtime') == runtime
+                    and meta.get('runtime_build') == runtime_build
+                    and meta.get('device_type') == model
+                    and (src / 'device.plist').is_file()):
+                devices_root.mkdir(parents=True, exist_ok=True)
+                dst = devices_root / udid
+                if dst.exists():
+                    shutil.rmtree(dst)
+                _copy_device_dir(src, dst)
+                _restart_core_simulator_service()
+                found = _wait_for_device(
+                    udid,
+                    predicate=lambda d: d.get('isAvailable', True),
+                    timeout=20,
+                )
+                if found is not None:
+                    owner = owner_identity(parent=True)
+                    REGISTRY.mkdir(mode=0o700, exist_ok=True)
+                    (REGISTRY / (udid + '.json')).write_text(json.dumps(owner))
+                    with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                        stream.write(
+                            f'udid={udid}\n'
+                            f'destination=platform=iOS Simulator,id={udid}\n'
+                            f'created=true\n'
+                            f'template_hit=true\n'
+                        )
+                    print(f'Restored pre-booted simulator template {udid} ({model}, {runtime_build})', flush=True)
+                    return
+                print(f'CoreSimulator did not discover restored template {udid}; falling back to fresh seed.', flush=True)
+                shutil.rmtree(dst, ignore_errors=True)
+            else:
+                print('Cached simulator template metadata mismatch; seeding fresh template.', flush=True)
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+            print(f'Failed to restore simulator template ({error}); falling back to fresh seed.', flush=True)
+
+    # Cache miss (or restore failed): create, boot through Data Migration,
+    # settle briefly, shut down cleanly, and stage an immutable template copy.
+    name = f'Depollsoft-Test-{uuid.uuid4()}'
+    udid = create(name, model, runtime, owner_identity(parent=True))
+    try:
+        print(f'Seeding pre-booted simulator template {udid} ({model}, {runtime_build})', flush=True)
+        boot(udid)
+        settle = int(os.environ.get('IOS_TEMPLATE_SETTLE_SECONDS', '10'))
+        if settle > 0:
+            time.sleep(settle)
+        shutdown(udid)
+        _wait_for_device(udid, predicate=lambda d: d.get('state') == 'Shutdown', timeout=30)
+
+        src = devices_root / udid
+        if (src / 'device.plist').is_file():
+            if template_path.exists():
+                shutil.rmtree(template_path)
+            template_path.mkdir(parents=True, exist_ok=True)
+            _copy_device_dir(src, template_path / udid)
+            (template_path / 'template.json').write_text(json.dumps({
+                'udid': udid,
+                'runtime': runtime,
+                'runtime_build': runtime_build,
+                'device_type': model,
+            }))
+            print(f'Staged clean shutdown simulator template at {template_path}', flush=True)
+        else:
+            print(f'Warning: simulator directory {src} not found; skipping template staging.', flush=True)
+
+        with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+            stream.write(
+                f'udid={udid}\n'
+                f'destination=platform=iOS Simulator,id={udid}\n'
+                f'created=true\n'
+                f'template_hit=false\n'
+            )
+    except BaseException:
+        delete(udid)
+        raise
+
+
 def cli(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
     if len(args) == 2 and args[0] == '--delete':
         delete(args[1])
     elif len(args) == 2 and args[0] == '--shutdown':
         shutdown(args[1])
+    elif args == ['--template-key']:
+        template_key()
+    elif len(args) == 2 and args[0] == '--template-dir':
+        with allocation():
+            clean_abandoned()
+            prepare_from_template(args[1])
     elif len(args) == 0:
         with allocation():
             clean_abandoned()
@@ -276,7 +471,10 @@ def cli(argv=None):
             clean_abandoned()
             main(reuse_existing=True)
     else:
-        raise SystemExit('Usage: ios_simulator.py [--reuse-existing | --shutdown UDID | --delete UDID]')
+        raise SystemExit(
+            'Usage: ios_simulator.py [--reuse-existing | --template-key | '
+            '--template-dir PATH | --shutdown UDID | --delete UDID]'
+        )
 
 
 if __name__ == '__main__':
