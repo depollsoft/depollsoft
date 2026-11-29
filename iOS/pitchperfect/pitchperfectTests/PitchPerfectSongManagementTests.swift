@@ -317,7 +317,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         let app = try songsTab()
         app.ui.tap(id: "pencil")
         app.ui.tap(id: "plus")
-        settle { app.topPresented !== app.host }
+        settle { app.topPresented !== app.host && app.sheet.exists(label: "Song title") }
         let sheet = app.sheet
         XCTAssertTrue(sheet.exists(label: "Song title"))
         XCTAssertEqual(sheet.label(id: "xmark"), "Close")
@@ -336,7 +336,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         app.ui.tap(id: "pencil")
         for _ in 0..<2 {
             app.ui.tap(id: "plus")
-            settle { app.topPresented !== app.host }
+            settle { app.topPresented !== app.host && app.sheet.exists(id: "checkmark") }
             app.sheet.tap(id: "checkmark")
             XCTAssertTrue(app.sheet.exists(id: "songTitleError"), "a blank title says it is required")
             XCTAssertTrue(app.topPresented !== app.host, "and the editor stays open")
@@ -351,7 +351,11 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         let app = try songsTab()
         app.ui.tap(id: "pencil")
         app.ui.tap(id: "song.edit")
-        settle { app.topPresented !== app.host }
+        settle {
+            app.topPresented !== app.host
+                && app.descendants(of: UITextField.self, in: app.topPresented.view).first?.text != nil
+                && (app.sheet.exists(label: "Edit Song") || app.navigationTitles.contains("Edit Song"))
+        }
         XCTAssertEqual(app.descendants(of: UITextField.self, in: app.topPresented.view).first?.text, "Blue Skies")
         XCTAssertTrue(app.sheet.exists(label: "Edit Song") || app.navigationTitles.contains("Edit Song"))
     }

@@ -266,7 +266,6 @@ jobs:
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
           IOS_SIMULATOR_QUIET_DAEMONS: 'true'
-          IOS_STARTUP_PROBE_SECONDS: '90'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -427,7 +426,6 @@ jobs:
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
           IOS_SIMULATOR_QUIET_DAEMONS: 'true'
-          IOS_STARTUP_PROBE_SECONDS: '90'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do

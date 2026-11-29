@@ -163,22 +163,12 @@ def clean_abandoned():
 
 QUIET_SIMULATOR_DAEMONS = (
     'com.apple.intelligencecontextd',
-    'com.apple.intelligenceflowd',
-    'com.apple.intelligenceplatformd',
-    'com.apple.intelligencetasksd',
     'com.apple.calaccessd',
     'com.apple.spotlightknowledged',
-    'com.apple.corespotlightservice',
     'com.apple.photoanalysisd',
     'com.apple.mediaanalysisd',
     'com.apple.suggestd',
     'com.apple.siriinferenced',
-    'com.apple.siriknowledged',
-    'com.apple.siriactionsd',
-    'com.apple.biomed',
-    'com.apple.biomesyncd',
-    'com.apple.cloudd',
-    'com.apple.cloudphotod',
 )
 
 
@@ -187,9 +177,9 @@ def quiet_background_daemons(udid):
     xcrun = os.environ.get('XCRUN', 'xcrun')
     script = (
         'for s in "$@"; do '
-        'launchctl disable "system/$s" 2>/dev/null || true; '
-        'launchctl bootout "system/$s" 2>/dev/null || launchctl remove "$s" 2>/dev/null || true; '
-        'done'
+        '(launchctl disable "system/$s" 2>/dev/null || true; '
+        'launchctl bootout "system/$s" 2>/dev/null || launchctl remove "$s" 2>/dev/null || true) & '
+        'done; wait'
     )
     try:
         subprocess.run(
