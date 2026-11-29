@@ -2,17 +2,15 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
     ext.kotlin_version = '2.4.21'
     repositories {
-        mavenCentral()
-        maven {
-            url = 'https://maven.google.com/'
-            name = 'Google'
-        }
         google()
+        mavenCentral()
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.5.1'
@@ -35,21 +33,15 @@ ext {
 
 allprojects {
     repositories {
-        mavenCentral()
         google()
-        maven {
-            url = 'https://maven.google.com/'
-            name = 'Google'
-        }
-        maven { url = "https://jitpack.io" }
+        mavenCentral()
     }
 }
 
 // Resolve runtimes before the test JVM starts. Robolectric's Android security providers can
 // break HTTPS downloads when a later test first requests another SDK in the same process.
-// Robolectric 4.17 is the last release that runs DepollSoftCommon's API 23 tests.
 // Keep these runtimes aligned with the SDKs used by our @Config annotations.
-def robolectricSdks = ['6.0.1_r3-robolectric-r1-i7', '7.0.0_r1-robolectric-r1-i7',
+def robolectricSdks = ['7.0.0_r1-robolectric-r1-i7',
  '8.0.0_r4-robolectric-r1-i7',
  '9-robolectric-4913185-2-i7', '13-robolectric-9030017-i7',
  '15-robolectric-13954326-i7'].collect { version ->
@@ -67,11 +59,34 @@ def downloadRobolectricSdks = tasks.register('downloadRobolectricSdks', Sync) {
     into robolectricSdkDirectory
 }
 
+abstract class HeavyAppTestLock implements BuildService<BuildServiceParameters.None> {}
+
+def serializeHeavyAppTests = providers.gradleProperty('serializeHeavyAppTests')
+    .map { it.toBoolean() }
+    .getOrElse(false)
+def heavyAppTestLock = gradle.sharedServices.registerIfAbsent('heavyAppTestLock', HeavyAppTestLock) {
+    maxParallelUsages = 1
+}
+
 subprojects {
+    // Coverage instrumentation slows every debug build and Robolectric JVM startup; opt in with
+    // `-PenableCoverage=true` (used by weekly CI Codecov runs and local coverage checks).
+    def coverageEnabled = providers.gradleProperty('enableCoverage')
+        .map { it.toBoolean() }
+        .getOrElse(false)
+    def defaultTestForks = Math.max(1, Math.min(2, Runtime.runtime.availableProcessors().intdiv(4)))
+    def configuredTestForks = providers.gradleProperty('testMaxParallelForks')
+        .map { Math.max(1, Integer.parseInt(it.trim())) }
+        .getOrElse(defaultTestForks)
+
     tasks.withType(Test).configureEach {
         dependsOn downloadRobolectricSdks
         systemProperty 'robolectric.offline', 'true'
         systemProperty 'robolectric.dependency.dir', robolectricSdkDirectory.get().asFile.absolutePath
+        maxParallelForks = configuredTestForks
+        if (serializeHeavyAppTests && project.name in ['PitchPerfect', 'TagMaster']) {
+            usesService(heavyAppTestLock)
+        }
     }
 
     pluginManager.withPlugin("com.android.application") {
@@ -82,7 +97,8 @@ subprojects {
             }
             buildTypes {
                 debug {
-                    testCoverageEnabled = true
+                    enableUnitTestCoverage = coverageEnabled
+                    enableAndroidTestCoverage = coverageEnabled
                 }
             }
         }
@@ -94,6 +110,7 @@ subprojects {
             def unitTestTask = tasks.findByName('testDebugUnitTest')
             if (unitTestTask != null) {
                 unitTestTask.extensions.findByType(org.gradle.testing.jacoco.plugins.JacocoTaskExtension)?.with {
+                    enabled = coverageEnabled
                     includeNoLocationClasses = true
                     excludes = ['jdk.internal.*']
                 }
@@ -154,7 +171,8 @@ subprojects {
             }
             buildTypes {
                 debug {
-                    testCoverageEnabled = true
+                    enableUnitTestCoverage = coverageEnabled
+                    enableAndroidTestCoverage = coverageEnabled
                 }
             }
             testOptions {
@@ -175,6 +193,7 @@ subprojects {
             def unitTestTask = tasks.findByName('testDebugUnitTest')
             if (unitTestTask != null) {
                 unitTestTask.extensions.findByType(org.gradle.testing.jacoco.plugins.JacocoTaskExtension)?.with {
+                    enabled = coverageEnabled
                     includeNoLocationClasses = true
                     excludes = ['jdk.internal.*']
                 }
@@ -245,7 +264,7 @@ subprojects {
 
     // CI's API-level gate: `-PlintNewApiOnly` narrows lint to calls newer than a module's minSdk
     // and fails on them. The unit tests run on SDK 35, where such a call can't fail.
-    if (project.hasProperty('lintNewApiOnly')) {
+    if (providers.gradleProperty('lintNewApiOnly').isPresent()) {
         ['com.android.application', 'com.android.library'].each { id ->
             pluginManager.withPlugin(id) {
                 android {
@@ -253,6 +272,9 @@ subprojects {
                         checkOnly.add('NewApi')
                         abortOnError = true
                         checkDependencies = false
+                        ignoreTestSources = true
+                        ignoreTestFixturesSources = true
+                        checkTestSources = false
                     }
                 }
             }

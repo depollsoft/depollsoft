@@ -1,7 +1,5 @@
 package depollsoft.lib.json;
 
-import android.os.Build;
-
 import static org.junit.Assert.*;
 
 import org.json.JSONObject;
@@ -15,7 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
+@Config(sdk = 35)
 public class JsonSerializerExtraTest {
 
     enum Color { RED, GREEN }

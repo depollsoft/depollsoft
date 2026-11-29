@@ -110,6 +110,12 @@ androidComponents {
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copyTask) { it.outputDir }
     }
+    // Pin debug versionCode to a constant so midnight date rollovers don't bust debug caches.
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(1)
+        }
+    }
 }
 
 android {
@@ -181,6 +187,9 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.debug
+            vcsInfo {
+                include = false
+            }
         }
         release {
             signingConfig = signingConfigs.release
@@ -244,6 +253,10 @@ android {
 
 apply plugin: 'com.google.gms.google-services'
 apply plugin: 'com.google.firebase.crashlytics'
+
+android.buildTypes.debug.firebaseCrashlytics {
+    mappingFileUploadEnabled = false
+}
 
 // Screenshot goldens live beside the tests so a port can be diffed against the View-era
 // rendering: `recordRoborazziDebug` writes them, `compareRoborazziDebug` diffs against them.

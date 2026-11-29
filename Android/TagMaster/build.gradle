@@ -8,12 +8,6 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'io.github.takahirom.roborazzi'
 
-repositories {
-    maven { url = 'https://maven.fabric.io/public' }
-    google()
-    mavenCentral()
-}
-
 ext {
 }
 
@@ -160,6 +154,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            vcsInfo {
+                include = false
+            }
+        }
         release {
             signingConfig signingConfigs.release
         }
@@ -179,8 +178,21 @@ android {
 }
 
 
+androidComponents {
+    // Pin debug versionCode to a constant so midnight date rollovers don't bust debug caches.
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(1)
+        }
+    }
+}
+
 apply plugin: 'com.google.gms.google-services'
 apply plugin: 'com.google.firebase.crashlytics'
+
+android.buildTypes.debug.firebaseCrashlytics {
+    mappingFileUploadEnabled = false
+}
 
 // Screenshot goldens live beside the tests so a port can be diffed against the View-era
 // rendering: `recordRoborazziDebug` writes them, `compareRoborazziDebug` diffs against them.

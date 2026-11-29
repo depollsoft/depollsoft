@@ -1,7 +1,5 @@
 package depollsoft.lib.json;
 
-import android.os.Build;
-
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -14,7 +12,7 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
+@Config(sdk = 35)
 public class JsonSerializerTest {
     public static class Pojo {
         private String Name;
