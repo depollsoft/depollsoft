@@ -69,11 +69,15 @@ def heavyAppTestLock = gradle.sharedServices.registerIfAbsent('heavyAppTestLock'
 }
 
 subprojects {
-    // Coverage instrumentation slows every debug build and Robolectric JVM startup; opt in with
-    // `-PenableCoverage=true` (used by weekly CI Codecov runs and local coverage checks).
+    // Coverage instrumentation slows every debug build and Robolectric JVM startup; enable it
+    // automatically whenever a coverage/JaCoCo task is requested (or via `-PenableCoverage=true`).
+    def coverageRequestedByTask = gradle.startParameter.taskNames.any { name ->
+        def lower = name.toLowerCase(Locale.ROOT)
+        lower.contains('coverage') || lower.contains('jacoco')
+    }
     def coverageEnabled = providers.gradleProperty('enableCoverage')
         .map { it.toBoolean() }
-        .getOrElse(false)
+        .getOrElse(coverageRequestedByTask)
     def defaultTestForks = Math.max(1, Math.min(2, Runtime.runtime.availableProcessors().intdiv(4)))
     def configuredTestForks = providers.gradleProperty('testMaxParallelForks')
         .map { Math.max(1, Integer.parseInt(it.trim())) }

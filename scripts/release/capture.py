@@ -139,7 +139,10 @@ def ios(app, dest):
             print(f'{label}: {seconds}s, success={succeeded}', flush=True)
 
     # Build before booting a simulator, and reuse these products for both sizes.
-    xcode('build', 'build-for-testing', '-destination',
+    # Keep -jobs 2 on 14 GiB CI runners to avoid Firebase/gRPC C++ + Swift thrashing,
+    # while letting local builds use all cores.
+    jobs = ['-jobs', '2'] if os.environ.get('CI') == 'true' else []
+    xcode('build', 'build-for-testing', *jobs, '-destination',
           'generic/platform=iOS Simulator', *build, 'COMPILER_INDEX_STORE_ENABLE=NO',
           env=env, timeout=1500)
     with tempfile.TemporaryDirectory(prefix='store-ios-') as temp:

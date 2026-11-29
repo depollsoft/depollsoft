@@ -69,8 +69,11 @@ class SimulatorCleanupTests(unittest.TestCase):
         ]}}
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'output'
+            registry = Path(directory) / 'registry'
             with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
                     'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(output)}), \
+                    patch('ios_simulator.REGISTRY', registry), \
+                    patch('ios_simulator.owner_identity', return_value={'pid': 123, 'started': 'Mon'}), \
                     patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
                     patch('ios_simulator.create') as create:
                 main()
@@ -79,6 +82,43 @@ class SimulatorCleanupTests(unittest.TestCase):
             self.assertIn('udid=u-17e\n', written)
             self.assertIn('destination=platform=iOS Simulator,id=u-17e\n', written)
             self.assertIn('created=false\n', written)
+            self.assertTrue((registry / 'u-17e.json').is_file())
+
+    def test_reuse_registers_ownership_and_shutdown_releases_it(self):
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
+        iphone17e = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17e'
+        existing = {'devices': {runtime: [
+            {'name': 'iPhone 17e', 'udid': 'stock-1', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': iphone17e},
+            {'name': 'iPhone 17e', 'udid': 'stock-2', 'state': 'Shutdown', 'isAvailable': True,
+             'deviceTypeIdentifier': iphone17e},
+        ]}}
+        with tempfile.TemporaryDirectory() as directory:
+            out1 = Path(directory) / 'out1'
+            out2 = Path(directory) / 'out2'
+            registry = Path(directory) / 'registry'
+            owner = {'pid': 999, 'started': 'Mon Nov 29 01:00:00 2026'}
+            with patch('ios_simulator.REGISTRY', registry), \
+                    patch('ios_simulator.owner_identity', return_value=owner), \
+                    patch('ios_simulator.process_identity', return_value=owner), \
+                    patch('ios_simulator.create') as create:
+                with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
+                        'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(out1)}), \
+                        patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]):
+                    main()
+                with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': '',
+                        'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(out2)}), \
+                        patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]):
+                    main()
+                create.assert_not_called()
+                first_udid = dict(line.split('=', 1) for line in out1.read_text().splitlines())['udid']
+                second_udid = dict(line.split('=', 1) for line in out2.read_text().splitlines())['udid']
+                self.assertNotEqual(first_udid, second_udid)
+                self.assertTrue((registry / f'{first_udid}.json').is_file())
+                with patch('ios_simulator.shutdown') as stop:
+                    cli(['--shutdown', first_udid])
+                stop.assert_called_once_with(first_udid)
+                self.assertFalse((registry / f'{first_udid}.json').is_file())
 
     def test_hosted_runner_matches_pinned_model_or_falls_back_to_create(self):
         runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
@@ -93,8 +133,11 @@ class SimulatorCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             # Matching pinned model reuses the Shutdown device (skipping the Booted one).
             matched = Path(directory) / 'matched'
+            registry = Path(directory) / 'registry'
             with patch.dict('os.environ', {'IOS_SIMULATOR_VERSION': '27.0', 'IOS_SIMULATOR_DEVICE': iphone17,
                     'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_OUTPUT': str(matched)}), \
+                    patch('ios_simulator.REGISTRY', registry), \
+                    patch('ios_simulator.owner_identity', return_value={'pid': 123, 'started': 'Mon'}), \
                     patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(existing)]), \
                     patch('ios_simulator.create') as create:
                 main()
@@ -190,11 +233,23 @@ class SimulatorCleanupTests(unittest.TestCase):
         self.assertEqual(ordered[-1].rsplit('.', 1)[-1], 'iPhone-18-Pro-Max')
 
     def test_boot_waits_and_also_handles_an_already_booted_device(self):
-        with patch('ios_simulator.subprocess.run', return_value=subprocess.CompletedProcess(
-                ['simctl'], 0, 'Finished', '')) as run:
+        with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': ''}), \
+                patch('ios_simulator.subprocess.run', return_value=subprocess.CompletedProcess(
+                    ['simctl'], 0, 'Finished', '')) as run:
             boot('owned-device')
+        self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-3:], ['bootstatus', 'owned-device', '-b'])
         self.assertEqual(run.call_args.kwargs['timeout'], 600)
+
+    def test_boot_quiets_background_daemons_when_opted_in_without_failing(self):
+        with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': 'true'}), \
+                patch('ios_simulator.subprocess.run', side_effect=[
+                    subprocess.CompletedProcess(['simctl'], 0, 'Finished', ''),
+                    subprocess.TimeoutExpired('simctl spawn', 15),
+                ]) as run:
+            boot('owned-device')
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[1].args[0][1:4], ['simctl', 'spawn', 'owned-device'])
 
     def test_migration_diagnostic_does_not_override_successful_exit(self):
         result = subprocess.CompletedProcess(['simctl'], 0,

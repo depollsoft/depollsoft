@@ -110,10 +110,11 @@ androidComponents {
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copyTask) { it.outputDir }
     }
-    // Pin debug versionCode to a constant so midnight date rollovers don't bust debug caches.
+    // Pin debug versionCode to a constant above historical YYMMdd*1000 codes so midnight
+    // date rollovers don't bust debug caches while `adb install -r` still upgrades cleanly.
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.each { output ->
-            output.versionCode.set(1)
+            output.versionCode.set(1_000_000_000)
         }
     }
 }
@@ -213,9 +214,11 @@ android {
 
         // Robolectric holds one sandbox, and one instrumented android-all jar, per distinct
         // @Config. The migrated screen tests add several, so the default test heap is no longer
-        // enough. This only sizes the test JVM; nothing about the app changes.
+        // enough. This only sizes the test JVM; nothing about the app changes. CI passes
+        // `-PtestMaxHeapSize=2560m` to stay comfortably within the 7.8 GiB runner budget.
+        def configuredTestHeap = providers.gradleProperty('testMaxHeapSize').getOrElse('4g')
         unitTests.all { test ->
-            test.maxHeapSize = '4g'
+            test.maxHeapSize = configuredTestHeap
         }
 
         // NOTE: Test Orchestrator disabled for faster execution (was adding ~30s+ per test)

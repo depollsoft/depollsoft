@@ -265,7 +265,8 @@ jobs:
         if: "!inputs.extended-ui"
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
-          IOS_STARTUP_PROBE_SECONDS: '60'
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          IOS_STARTUP_PROBE_SECONDS: '90'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -274,6 +275,21 @@ jobs:
               | tee "$suite-test.log"
             echo "::endgroup::"
           done
+
+      # Shut down / delete the simulator right after tests finish so its
+      # background daemons don't compete with xcresulttool and xccov on 3-core VMs.
+      - name: Clean up iOS Simulator
+        if: always() && steps.build_simulator.outputs.udid != ''
+        timeout-minutes: 2
+        env:
+          SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
+          SIMULATOR_CREATED: ${{ steps.build_simulator.outputs.created }}
+        run: |
+          if [ "$SIMULATOR_CREATED" = true ]; then
+            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          else
+            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
+          fi
 
       - name: Verify actual XCTest results
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
@@ -344,19 +360,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Clean up iOS Simulator
-        if: always() && steps.build_simulator.outputs.udid != ''
-        timeout-minutes: 2
-        env:
-          SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
-          SIMULATOR_CREATED: ${{ steps.build_simulator.outputs.created }}
-        run: |
-          if [ "$SIMULATOR_CREATED" = true ]; then
-            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
-          else
-            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
-          fi
-
   suites:
     name: iOS tests (${{ matrix.job }})
     needs: build
@@ -423,7 +426,8 @@ jobs:
       - name: Run native suites
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
-          IOS_STARTUP_PROBE_SECONDS: '60'
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          IOS_STARTUP_PROBE_SECONDS: '90'
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -432,6 +436,18 @@ jobs:
               | tee "$suite-test.log"
             echo "::endgroup::"
           done
+      - name: Clean up iOS Simulator
+        if: always() && steps.simulator.outputs.udid != ''
+        timeout-minutes: 2
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          SIMULATOR_CREATED: ${{ steps.simulator.outputs.created }}
+        run: |
+          if [ "$SIMULATOR_CREATED" = true ]; then
+            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
+          else
+            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
+          fi
       - name: Verify actual XCTest results
         if: always()
         run: |
@@ -475,15 +491,3 @@ jobs:
           name: ios-xcresults-${{ matrix.job }}
           path: iOS/*-xcresults.tgz
           retention-days: 7
-      - name: Clean up iOS Simulator
-        if: always() && steps.simulator.outputs.udid != ''
-        timeout-minutes: 2
-        env:
-          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
-          SIMULATOR_CREATED: ${{ steps.simulator.outputs.created }}
-        run: |
-          if [ "$SIMULATOR_CREATED" = true ]; then
-            python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
-          else
-            python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
-          fi

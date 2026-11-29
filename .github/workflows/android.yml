@@ -218,7 +218,7 @@ jobs:
             esac
           done
 
-          gradle_args=(-PlintNewApiOnly -PtestMaxParallelForks=1)
+          gradle_args=(-PlintNewApiOnly -PtestMaxParallelForks=1 -PtestMaxHeapSize=2560m)
           if [[ "$coverage" == true ]]; then
             gradle_args+=(-PenableCoverage=true)
           fi

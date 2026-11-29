@@ -102,10 +102,11 @@ dependencies {
 }
 
 androidComponents {
-    // Pin debug versionCode to a constant so midnight date rollovers don't bust debug caches.
+    // Pin debug versionCode to a constant above historical YYMMdd*1000 codes so midnight
+    // date rollovers don't bust debug caches while `adb install -r` still upgrades cleanly.
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.each { output ->
-            output.versionCode.set(1)
+            output.versionCode.set(1_000_000_001)
         }
     }
 }

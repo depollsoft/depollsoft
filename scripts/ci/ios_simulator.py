@@ -161,6 +161,45 @@ def clean_abandoned():
         raise RuntimeError('Could not clean abandoned simulators: ' + '; '.join(failures))
 
 
+QUIET_SIMULATOR_DAEMONS = (
+    'com.apple.intelligencecontextd',
+    'com.apple.intelligenceflowd',
+    'com.apple.intelligenceplatformd',
+    'com.apple.intelligencetasksd',
+    'com.apple.calaccessd',
+    'com.apple.spotlightknowledged',
+    'com.apple.corespotlightservice',
+    'com.apple.photoanalysisd',
+    'com.apple.mediaanalysisd',
+    'com.apple.suggestd',
+    'com.apple.siriinferenced',
+    'com.apple.siriknowledged',
+    'com.apple.siriactionsd',
+    'com.apple.biomed',
+    'com.apple.biomesyncd',
+    'com.apple.cloudd',
+    'com.apple.cloudphotod',
+)
+
+
+def quiet_background_daemons(udid):
+    """Best-effort stop of heavy simulator indexers that starve 3-core CI VMs."""
+    xcrun = os.environ.get('XCRUN', 'xcrun')
+    script = (
+        'for s in "$@"; do '
+        'launchctl disable "system/$s" 2>/dev/null || true; '
+        'launchctl bootout "system/$s" 2>/dev/null || launchctl remove "$s" 2>/dev/null || true; '
+        'done'
+    )
+    try:
+        subprocess.run(
+            [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f'Simulator background daemon quieting skipped: {error}', flush=True)
+
+
 def boot(udid):
     xcrun = os.environ.get('XCRUN', 'xcrun')
     print(f'Booting test simulator {udid}', flush=True)
@@ -177,6 +216,8 @@ def boot(udid):
         print('CoreSimulator reported migration errors; native tests will verify readiness', flush=True)
     if result.stderr:
         print(result.stderr, file=sys.stderr, flush=True)
+    if os.environ.get('IOS_SIMULATOR_QUIET_DAEMONS') == 'true':
+        quiet_background_daemons(udid)
 
 
 def shutdown(udid, timeout=30):
@@ -235,12 +276,20 @@ def main(reuse_existing=None):
             chosen = max(reusable, key=lambda d: (device_rank(d.get('deviceTypeIdentifier', '')), d.get('udid', '')))
             udid = chosen['udid']
             model = chosen['deviceTypeIdentifier']
-            with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
-                stream.write(
-                    f'udid={udid}\n'
-                    f'destination=platform=iOS Simulator,id={udid}\n'
-                    f'created=false\n'
-                )
+            owner = owner_identity(parent=True)
+            REGISTRY.mkdir(mode=0o700, exist_ok=True)
+            reservation = REGISTRY / (udid + '.json')
+            reservation.write_text(json.dumps(owner))
+            try:
+                with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
+                    stream.write(
+                        f'udid={udid}\n'
+                        f'destination=platform=iOS Simulator,id={udid}\n'
+                        f'created=false\n'
+                    )
+            except BaseException:
+                reservation.unlink(missing_ok=True)
+                raise
             print(f"Reusing existing simulator {chosen.get('name', udid)}: {udid} ({model}, {runtime})")
             return
 
@@ -463,6 +512,7 @@ def cli(argv=None):
         delete(args[1])
     elif len(args) == 2 and args[0] == '--shutdown':
         shutdown(args[1])
+        (REGISTRY / (args[1] + '.json')).unlink(missing_ok=True)
     elif args == ['--template-key']:
         template_key()
     elif len(args) == 2 and args[0] == '--template-dir':
