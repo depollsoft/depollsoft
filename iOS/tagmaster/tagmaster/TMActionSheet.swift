@@ -170,6 +170,13 @@ struct TMShareSheet: UIViewRepresentable {
     @Binding var isPresented: Bool
     let items: [Any]
 
+    /// Builds the sheet for the shared items. The hosted tests replace it with a stand-in:
+    /// a real activity sheet starts the system's sharing service in another process, and on
+    /// a CI simulator that service can hang and hold up the app's drawing for over 30 s.
+    @MainActor static var makeController: ([Any]) -> UIViewController & TMShareSheetController = {
+        UIActivityViewController(activityItems: $0, applicationActivities: nil)
+    }
+
     final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
         var dismissed: () -> Void = {}
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -189,10 +196,10 @@ struct TMShareSheet: UIViewRepresentable {
             binding.wrappedValue = false
         }
         let items = items
-        anchor.alreadyUp = { $0 is UIActivityViewController }
+        anchor.alreadyUp = { $0 is TMShareSheetController }
         anchor.make = { anchor in
-            let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-            controller.completionWithItemsHandler = { _, _, _, _ in
+            let controller = TMShareSheet.makeController(items)
+            (controller as? UIActivityViewController)?.completionWithItemsHandler = { _, _, _, _ in
                 anchor.forget()
                 binding.wrappedValue = false
             }
@@ -205,3 +212,8 @@ struct TMShareSheet: UIViewRepresentable {
         DispatchQueue.main.async { anchor.sync() }
     }
 }
+
+/// A controller `TMShareSheet` presents: the system's activity sheet, or the tests' stand-in.
+protocol TMShareSheetController {}
+
+extension UIActivityViewController: TMShareSheetController {}
