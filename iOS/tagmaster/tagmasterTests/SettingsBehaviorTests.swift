@@ -75,7 +75,7 @@ final class SettingsBehaviorTests: TMBehaviorTestCase {
         driver.tap(label: "Log Out")
         XCTAssertEqual(signOuts, 1)
         XCTAssertFalse(model.isSignedIn)
-        ScreenCatalog.settle(0.1)
+        driver.wait { driver.exists(label: "Log In") }
         XCTAssertTrue(driver.exists(label: "Log In"))
     }
 

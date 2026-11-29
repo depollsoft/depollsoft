@@ -220,7 +220,7 @@ final class PitchPerfectSettingsPresentationTests: PitchPerfectTestCase {
             XCTAssertEqual(toggle.accessibilityValue, "0")
             XCTAssertTrue(toggle.accessibilityActivate())
         }
-        ScreenCatalog.settle(0.2)
+        settle { DPSettingsModel.sharedInstance.toggleNotes && DPSettingsModel.sharedInstance.wakeLock }
         XCTAssertTrue(DPSettingsModel.sharedInstance.toggleNotes)
         XCTAssertTrue(DPSettingsModel.sharedInstance.wakeLock)
         app.sheet.tap(id: "checkmark")

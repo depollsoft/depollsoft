@@ -432,11 +432,11 @@ final class ReviewPromptTests: XCTestCase {
         defer { ReviewPrompt.shared = previous }
         let calm = CalmFlag()
         window.rootViewController = UIHostingController(rootView: CalmHost(flag: calm))
-        ScreenCatalog.settle(0.2)
+        spin { self.prompt.hasCalmScreenForTesting }
         prompt.taskFinished()
         XCTAssertTrue(prompt.isWaiting, "a calm screen on screen")
         calm.isCalm = false
-        ScreenCatalog.settle(0.2)
+        spin { !self.prompt.isWaiting }
         XCTAssertFalse(prompt.isWaiting, "no longer calm")
     }
 }

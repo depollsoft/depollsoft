@@ -57,14 +57,19 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         window.makeKeyAndVisible()
         self.window = window
         spinUntil("the detail loads", timeout: 5) { detail.model.tag != nil }
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.flush(window)
+        spinUntil("the detail pages mount", timeout: 5) {
+            self.firstDescendant(of: detail.view) { ($0 as? UITabBar)?.accessibilityIdentifier == "page-tab-bar" } != nil
+        }
+        ScreenCatalog.flush(window)
         return detail
     }
 
     private func resize(_ size: CGSize, category: UIContentSizeCategory) {
         window.frame = CGRect(origin: .zero, size: size)
         window.traitOverrides.preferredContentSizeCategory = category
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.flush(window)
+        settle()
     }
 
     private func bar(_ detail: UIViewController) throws -> UITabBar {
@@ -120,7 +125,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         _ = portrait
         try assertBar(detail, selected: "Summary")
         detail.model.selectedPage = .details
-        ScreenCatalog.settle(0.3)
+        spinUntil("details mounts") { UIDriver(self.window).exists(label: "Last Refreshed") }
         for (index, category) in [UIContentSizeCategory.large, .large, .accessibilityExtraExtraExtraLarge,
                                   .accessibilityExtraExtraExtraLarge].enumerated() {
             let landscape = index % 2 == 1
@@ -132,12 +137,13 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
 
         // Another screen on top and back again keeps the page.
         detail.model.selectedPage = .tracks
-        ScreenCatalog.settle(0.3)
+        spinUntil("tracks selected") { (try? self.bar(detail).selectedItem?.title) == "Tracks" }
         let navigation = try XCTUnwrap(detail.navigationController)
         navigation.pushViewController(UIViewController(), animated: false)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
         navigation.popViewController(animated: false)
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.flush(window)
+        spinUntil("detail returns") { detail.view.window != nil }
         try assertBar(detail, selected: "Tracks")
         XCTAssertEqual(detail.model.selectedPage, .tracks)
     }
@@ -150,7 +156,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         spinUntil("expanded") { router.expanded }
         router.showTag(1809, source: nil)
         spinUntil("the detail loads beside the list", timeout: 5) { router.detail.tag != nil && router.detail.expanded }
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.flush(window)
         let portrait = window.bounds.size
         for (width, category) in [(portrait.width, UIContentSizeCategory.large),
                                   (600, .accessibilityExtraExtraExtraLarge),
@@ -189,7 +195,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
             let scroll = try XCTUnwrap(pageScroll(detail))
             scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height
                                                          + scroll.adjustedContentInset.bottom)), animated: false)
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.flush(window)
             let notesHeading = frame("Notes")
             let notes = try XCTUnwrap(driver.elements.first { ($0.accessibilityLabel ?? "").hasPrefix("Sing the phrase together") })
             let notesFrame = notes.accessibilityFrame
@@ -226,7 +232,8 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
             for width in [CGFloat(320), 393, 834] {
                 let detail = mountDetail(size: CGSize(width: width, height: 900), category: category)
                 detail.model.selectedPage = .details
-                ScreenCatalog.settle(0.4)
+                spinUntil("details page mounts") { UIDriver(self.window).exists(label: "Last Refreshed") }
+                ScreenCatalog.flush(window)
                 let scroll = try XCTUnwrap(pageScroll(detail))
                 var lastTop = -CGFloat.greatestFiniteMagnitude
                 for caption in captions {
@@ -237,7 +244,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
                     while (element == nil || element!.accessibilityFrame.maxY > scroll.convert(scroll.bounds, to: nil).maxY),
                           guardCount < 20 {
                         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + scroll.bounds.height / 2), animated: false)
-                        ScreenCatalog.settle(0.1)
+                        ScreenCatalog.flush(window)
                         element = UIDriver(window).element(label: caption)
                         guardCount += 1
                     }
@@ -249,7 +256,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
                     XCTAssertLessThanOrEqual(captionFrame.maxX, width + 0.5, "\(caption) stays inside the screen")
                 }
                 scroll.setContentOffset(.zero, animated: false)
-                ScreenCatalog.settle(0.2)
+                ScreenCatalog.flush(window)
                 let downloadsCaption = frame("Downloads")
                 let downloads = frame("1234567")
                 let font = UIFont.preferredFont(forTextStyle: .body,
@@ -271,7 +278,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         seedMinimalTag()
         let detail = mountDetail(4243)
         detail.model.selectedPage = .details
-        ScreenCatalog.settle(0.4)
+        spinUntil("details mounts") { UIDriver(self.window).exists(label: "Last Refreshed") }
         let driver = UIDriver(window)
         for caption in ["Last Refreshed", "Downloads", "Link", "Posted"] {
             XCTAssertTrue(driver.exists(label: caption), "\(caption) is always shown")
@@ -296,7 +303,10 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
             let detail = mountDetail(size: CGSize(width: 320, height: 800), category: category)
             detail.model.selectedPage = .videos
-            ScreenCatalog.settle(0.4)
+            spinUntil("videos mounts") {
+                !UIDriver(self.window).elements(labelPrefix: "Video sung by The International").isEmpty
+            }
+            ScreenCatalog.flush(window)
             let row = UIDriver(window).elements(labelPrefix: "Video sung by The International").first?.accessibilityFrame
             XCTAssertNotNil(row)
             XCTAssertLessThanOrEqual(row?.maxX ?? .infinity, 320.5, "The row stays inside the screen")
@@ -321,7 +331,7 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         spinUntil("expanded") { router.expanded }
         router.showTag(tagId, source: source)
         spinUntil("loaded", timeout: 5) { router.detail.tag != nil && router.detail.expanded }
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
         return router
     }
 
@@ -335,15 +345,14 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         XCTAssertTrue(UIDriver(window).exists(label: "Next tag"))
 
         window.traitOverrides.horizontalSizeClass = .compact
-        spinUntil("collapsed") { !router.expanded }
-        ScreenCatalog.settle(0.4)
+        spinUntil("collapsed") { !router.expanded && !UIDriver(self.window).exists(label: "Next tag") }
         XCTAssertFalse(detail.expanded)
         XCTAssertFalse(detail.canStep, "No stepping without the list beside the tag")
         XCTAssertFalse(UIDriver(window).exists(label: "Next tag"))
 
         window.traitOverrides.horizontalSizeClass = .regular
-        spinUntil("expanded again") { router.expanded }
-        ScreenCatalog.settle(0.4)
+        spinUntil("expanded again") { router.expanded && detail.expanded }
+        ScreenCatalog.flush(window)
         XCTAssertTrue(detail.expanded)
         XCTAssertTrue(detail.canStep)
         withExtendedLifetime(source) {}
@@ -359,10 +368,12 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
         router.detail.navigator.showSheetMusic(TMSheetMusicDocument(fileURL: file, title: "Lost", writtenKey: "Bb"))
         XCTAssertEqual(router.detailPath.count, 1, "The reader opens in the detail column")
         XCTAssertTrue(router.path.isEmpty)
-        ScreenCatalog.settle(0.8)
         func previewer(_ controller: UIViewController) -> UIViewController? {
             if NSStringFromClass(type(of: controller)).contains("QLPreviewController") { return controller }
             return controller.children.lazy.compactMap(previewer).first
+        }
+        spinUntil("QuickLook mounts") {
+            self.window.rootViewController.flatMap(previewer) != nil && UIDriver(self.window).exists(label: "Full screen")
         }
         let quickLook = try XCTUnwrap(window.rootViewController.flatMap(previewer), "QuickLook shows the page")
         let pageFrame = quickLook.view.convert(quickLook.view.bounds, to: window)
@@ -375,14 +386,14 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
 
         driver.tap(label: "Full screen")
         XCTAssertTrue(router.isFullScreen)
-        ScreenCatalog.settle(0.4)
+        spinUntil("Show list appears") { UIDriver(self.window).exists(label: "Show list") }
         XCTAssertTrue(UIDriver(window).exists(label: "Show list"))
         UIDriver(window).tap(label: "Show list")
         XCTAssertFalse(router.isFullScreen)
 
         router.toggleFullScreen()
         router.detailPath.removeAll()
-        ScreenCatalog.settle(0.5)
+        spinUntil("leaving reader restores list") { !router.isFullScreen }
         XCTAssertFalse(router.isFullScreen, "Leaving the reader gives the list back")
     }
 
@@ -418,7 +429,8 @@ final class TagDetailLayoutTests: TMBehaviorTestCase {
             window.rootViewController = UIHostingController(rootView: TMTagPlaceholder())
             window.makeKeyAndVisible()
             self.window = window
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.flush(window)
+            spinUntil("placeholder mounts") { UIDriver(self.window).exists(label: "Pick a tag") }
             let heading = frame("Pick a tag")
             let body = frame("Choose a tag from the list. Its summary, tracks, sheet music, and videos open here.")
             XCTAssertEqual(heading.midX, window.bounds.midX, accuracy: 1, "Centered")

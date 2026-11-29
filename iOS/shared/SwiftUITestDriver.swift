@@ -122,7 +122,7 @@ struct UIDriver {
         // activate, and the SwiftUI node inside it, which does. Take the first that acts,
         // then fall back to a UIKit control's own action (a UIBarButtonItem's button).
         for element in matches where element.accessibilityActivate() {
-            ScreenCatalog.settle(0.05)
+            ScreenCatalog.flush(root as? UIWindow ?? root.window)
             return true
         }
         return activate(matches[0], file: file, line: line)
@@ -148,12 +148,19 @@ struct UIDriver {
         } else {
             handled = false
         }
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(root as? UIWindow ?? root.window)
         return handled
     }
 
-    func increment(id: String) { element(id: id)?.accessibilityIncrement(); ScreenCatalog.settle(0.05) }
-    func decrement(id: String) { element(id: id)?.accessibilityDecrement(); ScreenCatalog.settle(0.05) }
+    func increment(id: String) {
+        element(id: id)?.accessibilityIncrement()
+        ScreenCatalog.flush(root as? UIWindow ?? root.window)
+    }
+
+    func decrement(id: String) {
+        element(id: id)?.accessibilityDecrement()
+        ScreenCatalog.flush(root as? UIWindow ?? root.window)
+    }
 
     /// Polls briefly for something a control just set in motion (a bar item animating in,
     /// a row mounting) instead of failing on the first look; slow CI runners need it.
@@ -161,7 +168,7 @@ struct UIDriver {
         let deadline = Date().addingTimeInterval(timeout)
         var found = find()
         while found == nil, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
             found = find()
         }
         return found
@@ -185,7 +192,7 @@ struct UIDriver {
             handled = true
         }
         XCTAssertTrue(handled, "\(element.accessibilityLabel ?? "element") did not activate", file: file, line: line)
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(root as? UIWindow ?? root.window)
         return handled
     }
 

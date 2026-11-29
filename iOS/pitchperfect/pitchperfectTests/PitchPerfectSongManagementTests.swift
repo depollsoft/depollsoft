@@ -262,7 +262,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         app.sheet.tap(id: "xmark")
         settle { app.topPresented === app.host }
         seedSongs(["Blue Skies", "Shenandoah"])
-        ScreenCatalog.settle(0.2)
+        app.ui.wait { app.ui.exists(label: "Blue Skies, C") && app.ui.exists(label: "Shenandoah, C") }
         XCTAssertFalse(app.ui.exists(id: "songs.empty"))
         XCTAssertFalse(app.ui.exists(id: "songs.empty.add"))
         XCTAssertTrue(app.ui.exists(label: "Blue Skies, C"))
@@ -281,7 +281,12 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         Fold.simulated = { _ in fold }
         defer { Fold.simulated = nil }
         app.window.frame.size.width = 520
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(app.window)
+        app.ui.wait {
+            guard let add = app.ui.element(id: "songs.empty.add")?.accessibilityFrame,
+                  let from = app.ui.element(id: "songs.empty.addFrom")?.accessibilityFrame else { return false }
+            return from.maxX <= fold.minX && abs(add.width - from.width) <= 0.5 && from.height > add.height
+        }
         let add = try XCTUnwrap(app.ui.element(id: "songs.empty.add")).accessibilityFrame
         let from = try XCTUnwrap(app.ui.element(id: "songs.empty.addFrom")).accessibilityFrame
         XCTAssertGreaterThanOrEqual(from.minX, 0, "\(from)")

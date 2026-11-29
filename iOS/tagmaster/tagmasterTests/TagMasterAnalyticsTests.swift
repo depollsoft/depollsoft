@@ -188,7 +188,7 @@ final class TagMasterAnalyticsTests: TMBehaviorTestCase {
         router.show(.search)
         settle()
         spinUntil("Search covers Home") { !prompt.hasCalmScreenForTesting }
-        ScreenCatalog.settle(0.2)
+        spinUntil("search screen reported") { self.analytics.screens.last == "search" }
         XCTAssertEqual(analytics.screens, ["home", "tag_summary", "tag_tracks", "home", "search"])
         XCTAssertEqual(names, ["tag_viewed"])
     }

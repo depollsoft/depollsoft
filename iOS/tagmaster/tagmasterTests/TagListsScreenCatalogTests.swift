@@ -149,11 +149,19 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         ScreenCatalog.settleForCapture(0.5, window: app.window)
     }
 
+    private func hasPresentedAlert(in controller: UIViewController?) -> Bool {
+        guard let controller else { return false }
+        if controller.presentedViewController != nil { return true }
+        return controller.children.contains(where: hasPresentedAlert(in:))
+    }
+
     private func shoot(_ name: String, settle: TimeInterval = 0.5) {
         // SwiftUI presents an alert a moment after its state changes; wait for any in flight.
-        let deadline = Date().addingTimeInterval(name.contains("alert") || name.contains("error") ? 2 : 0)
-        while Date() < deadline, catalogWindow?.rootViewController?.presentedViewController == nil {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        if name.contains("alert") || name.contains("random-error") {
+            let deadline = Date().addingTimeInterval(2)
+            while Date() < deadline, !hasPresentedAlert(in: catalogWindow?.rootViewController) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
         }
         guard let catalogWindow else { return XCTFail("nothing mounted") }
         ScreenCatalog.capture("\(prefix)-\(name)", window: catalogWindow, settle: settle)
@@ -255,8 +263,8 @@ final class TagListsScreenCatalogTests: TMBehaviorTestCase {
         let navigation = mountApp()
         Screens.randomTag(navigation.topViewController!)
         let deadline = Date().addingTimeInterval(3)
-        while navigation.topViewController?.presentedViewController == nil, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        while !hasPresentedAlert(in: catalogWindow?.rootViewController), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         shoot("home-random-error-light")
     }

@@ -63,7 +63,7 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         defer { PitchInstrumentView.breathingFrozen = false }
         let app = try launch()
         app.show(tab: 0)
-        ScreenCatalog.settle()
+        ScreenCatalog.settleForCapture(window: app.window)
         app.pressInstrument(["C, octave 4"], toggle: true)
         capture("pipe-one-note", app, settle: 0.01)
         app.pressInstrument(["E, octave 4", "G, octave 4", "A sharp, B flat, octave 4"], toggle: true)
@@ -103,7 +103,7 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         }
         window.rootViewController = UIHostingController(rootView: face.ignoresSafeArea())
         window.makeKeyAndVisible()
-        ScreenCatalog.settle()
+        ScreenCatalog.settleForCapture(window: window)
         for cell in sounding { model.activate(cell: cell) }
         capture(name, window: window)
         model.stopAll()
@@ -213,11 +213,11 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         app.promptNewSetList(typing: nil)
         capture("alert-new-set-list", app, settle: 0.8)
         (app.topPresented as! UIAlertController).pp_fire("Cancel")
-        ScreenCatalog.settle()
+        settle { app.topPresented === app.host }
         app.promptNewSetList(typing: "My Songs")
         capture("alert-new-set-list-error", app, settle: 0.8)
         (app.topPresented as! UIAlertController).pp_fire("Cancel")
-        ScreenCatalog.settle()
+        settle { app.topPresented === app.host }
         app.confirmDelete(lists[0])
         capture("alert-delete-set-list", app, settle: 0.8)
     }
@@ -241,7 +241,7 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         app = try launch()
         app.editSongs()
         app.addSong()
-        ScreenCatalog.settle()
+        settle { app.topPresented !== app.host && app.sheet.exists(id: "checkmark") }
         app.pressEditorDone()
         capture("editor-title-required", app, settle: 0.8)
     }
@@ -332,19 +332,38 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
 
 @MainActor
 private func scrollListsToBottom(in root: UIView) {
-    func visit(_ view: UIView) {
+    func visibleScrolls(_ view: UIView) -> [UIScrollView] {
+        var result: [UIScrollView] = []
         if let scroll = view as? UIScrollView, scroll.isScrollEnabled, scroll.window != nil,
            !(view is UITextView), scroll.contentSize.height > scroll.bounds.height {
+            result.append(scroll)
+        }
+        for subview in view.subviews { result += visibleScrolls(subview) }
+        return result
+    }
+    // Estimated row heights can stop a scroll short; repeat until it stays put.
+    var stablePasses = 0
+    for _ in 0..<6 {
+        let scrolls = visibleScrolls(root)
+        let before = scrolls.map { ($0.contentSize.height, $0.contentOffset.y) }
+        for scroll in scrolls {
             let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
         }
-        view.subviews.forEach(visit)
-    }
-    // Estimated row heights can stop a scroll short; repeat until it stays put.
-    for _ in 0..<6 {
-        visit(root)
         root.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(ScreenCatalog.directory != nil ? 0.05 : 0.01))
+        root.layoutIfNeeded()
+        let settled = zip(scrolls, before).allSatisfy { scroll, prev in
+            let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            return abs(scroll.contentSize.height - prev.0) < 0.5 && abs(scroll.contentOffset.y - bottom) < 0.5
+        }
+        if settled {
+            stablePasses += 1
+            if stablePasses >= 2 { break }
+        } else {
+            stablePasses = 0
+        }
     }
 }
 
@@ -354,7 +373,8 @@ extension PitchPerfectScreenCatalogTests {
         let app = try launch()
         for (tab, name) in [(1, "notes-end"), (2, "keys-end"), (3, "songs-end")] {
             app.show(tab: tab)
-            ScreenCatalog.settle(0.5)
+            _ = app.waitForListScrollView()
+            ScreenCatalog.settleForCapture(0.5, window: app.window)
             scrollListsToBottom(in: app.window)
             capture(name, app, settle: 0.8)
         }

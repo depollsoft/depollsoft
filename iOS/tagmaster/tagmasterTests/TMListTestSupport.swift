@@ -85,7 +85,7 @@ extension TMBehaviorTestCase {
         let navigation = UINavigationController(rootViewController: UIViewController())
         navigation.pushViewController(screen, animated: false)
         mount(navigation, size: size)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         return UIDriver(window)
     }
 
@@ -108,7 +108,7 @@ extension TMBehaviorTestCase {
             return
         }
         XCTAssertTrue(UIApplication.shared.sendAction(action, to: item.target, from: item, for: nil), file: file, line: line)
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(window)
     }
 
     /// Taps a tab of the bar inside `view` by its title, through the tab's own control.
@@ -125,12 +125,18 @@ extension TMBehaviorTestCase {
         }
         control.sendActions(for: .touchUpInside)
         control.sendActions(for: .primaryActionTriggered)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
     }
 
     /// Dismisses anything presented over the window.
     func dismissPresented() {
+        func hasPresented(_ controller: UIViewController?) -> Bool {
+            guard let controller else { return false }
+            if controller.presentedViewController != nil { return true }
+            return controller.children.contains(where: hasPresented)
+        }
+        guard hasPresented(window?.rootViewController) else { return }
         window.rootViewController?.dismiss(animated: false)
-        ScreenCatalog.settle(0.1)
+        spinUntil("presented controller dismissed") { !hasPresented(self.window?.rootViewController) }
     }
 }

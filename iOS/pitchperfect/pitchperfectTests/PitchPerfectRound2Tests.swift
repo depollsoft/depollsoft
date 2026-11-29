@@ -66,7 +66,7 @@ final class UIKitChromeTests: PitchPerfectTestCase {
         control.sendActions(for: .valueChanged)
         XCTAssertEqual(app.models.keys.mode, .minor)
         app.models.keys.mode = .major
-        ScreenCatalog.settle(0.4)
+        settle { control.selectedSegmentIndex == 0 }
         XCTAssertEqual(control.selectedSegmentIndex, 0, "the control follows the model")
     }
 
@@ -74,7 +74,7 @@ final class UIKitChromeTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         app.manageSetLists()
-        ScreenCatalog.settle(0.3)
+        settle { app.navigationTitles.contains("Set Lists") }
         guard !TabBarChrome.isTopTabBar(horizontal: UserInterfaceSizeClass(app.window.traitCollection.horizontalSizeClass)) else {
             XCTAssertNil(TabBarChrome.color(horizontal: .regular), "iPadOS 18's top tab bar kept the system accent")
             XCTAssertNotNil(TabBarChrome.color(horizontal: .compact), "at compact width it is a bottom bar again")
@@ -141,7 +141,10 @@ final class UIKitChromeTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         app.songs.addSongsFromAnotherList()
-        ScreenCatalog.settle(0.5)
+        settle {
+            (app.topPresented as? UINavigationController)?.topViewController is AddSongsController
+                && app.sheet.exists(label: "Saturday show")
+        }
         let navigation = try XCTUnwrap(app.topPresented as? UINavigationController)
         let picker = try XCTUnwrap(navigation.topViewController as? AddSongsController)
         XCTAssertEqual(picker.navigationItem.leftBarButtonItems?.count, 2, "Close and Select all, separately")
@@ -149,7 +152,7 @@ final class UIKitChromeTests: PitchPerfectTestCase {
         XCTAssertEqual(picker.navigationItem.rightBarButtonItem?.title, "Add")
         XCTAssertFalse(picker.navigationItem.rightBarButtonItem?.isEnabled ?? true)
         picker.model.toggleSelectAll()
-        ScreenCatalog.settle(0.1)
+        settle { picker.navigationItem.rightBarButtonItem?.title == "Add 2 songs" }
         XCTAssertEqual(picker.navigationItem.rightBarButtonItem?.title, "Add 2 songs")
         XCTAssertEqual(picker.navigationItem.leftBarButtonItems?.last?.title, "Clear")
         XCTAssertTrue(app.sheet.exists(label: "Saturday show"), "the source list's name keeps its own case")
@@ -198,8 +201,7 @@ final class RowAndSettingsDetailTests: PitchPerfectTestCase {
             app.openSettings()
             var list: UIScrollView?
             settle { list = self.settingsList(in: app); return list != nil && list!.contentSize.height > list!.bounds.height }
-            // As a user would: a moment after the sheet has come up.
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.flush(app.window)
             return try XCTUnwrap(list)
         }
         let first = try openList()
@@ -224,7 +226,7 @@ final class RowAndSettingsDetailTests: PitchPerfectTestCase {
     func testTheLoginExplanationIsTheSelectableUIKitText() throws {
         let app = try launch()
         app.showLogin()
-        ScreenCatalog.settle(0.5)
+        settle { app.descendants(of: UITextView.self, in: app.topPresented.view).first != nil }
         let text = try XCTUnwrap(app.descendants(of: UITextView.self, in: app.topPresented.view).first)
         XCTAssertFalse(text.isEditable)
         XCTAssertTrue(text.isSelectable, "its text can be selected and copied, as the UITextView's could")
@@ -304,8 +306,10 @@ final class CleanupHelperTests: PitchPerfectTestCase {
         settle { app.topPresented === wanted }
         XCTAssertTrue(wanted.presentingViewController === sheet, "over the sheet already up")
         let withdrawn = UIViewController()
-        app.host.presentOnTop(withdrawn, stillWanted: { false })
-        ScreenCatalog.settle(0.2)
+        var checkedWithdrawn = false
+        app.host.presentOnTop(withdrawn, stillWanted: { checkedWithdrawn = true; return false })
+        settle { checkedWithdrawn }
+        ScreenCatalog.flush(app.window)
         XCTAssertNil(withdrawn.presentingViewController, "a presentation withdrawn in the meantime never happens")
         app.host.dismiss(animated: false)
     }
@@ -488,7 +492,6 @@ final class RobustnessTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         app.manageSetLists()
-        ScreenCatalog.settle(0.6)
         var reorder: UIView?
         func walk(_ view: UIView) {
             if reorder == nil, view.window != nil, !view.isHidden,

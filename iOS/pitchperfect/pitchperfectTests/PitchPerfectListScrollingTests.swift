@@ -59,7 +59,12 @@ final class PitchPerfectListScrollingTests: PitchPerfectTestCase {
         settle { app.navigationTitles.contains("Settings") && self.visibleList(app) != nil }
         if let size = layout.size {
             app.window.frame = CGRect(origin: .zero, size: size)
-            ScreenCatalog.settle(0.5)
+            ScreenCatalog.flush(app.window)
+            settle {
+                abs(app.window.bounds.width - size.width) < 1
+                    && (self.visibleList(app).map { $0.bounds.width <= size.width + 1 } ?? false)
+            }
+            ScreenCatalog.flush(app.window)
         }
         return app
     }
@@ -72,12 +77,24 @@ final class PitchPerfectListScrollingTests: PitchPerfectTestCase {
 
     /// Scrolls to the end, repeating until estimated row heights stop moving it.
     private func scrollToBottom(_ list: UIScrollView) {
+        var stablePasses = 0
         for _ in 0..<8 {
             list.layoutIfNeeded()
+            let previousHeight = list.contentSize.height
             let bottom = max(-list.adjustedContentInset.top,
                              list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
             list.setContentOffset(CGPoint(x: list.contentOffset.x, y: bottom), animated: false)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            list.layoutIfNeeded()
+            let updatedBottom = max(-list.adjustedContentInset.top,
+                                    list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+            if abs(list.contentSize.height - previousHeight) < 0.5 && abs(list.contentOffset.y - updatedBottom) < 0.5 {
+                stablePasses += 1
+                if stablePasses >= 2 { break }
+            } else {
+                stablePasses = 0
+            }
         }
     }
 
@@ -107,7 +124,8 @@ final class PitchPerfectListScrollingTests: PitchPerfectTestCase {
         var seen: [String] = []
         for _ in 0..<40 {
             list.layoutIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
             let frame = app.sheet.element(id: id)?.accessibilityFrame
             seen.append("\(Int(list.contentOffset.y)):\(frame.map { "x\(Int($0.minX))w\(Int($0.width))y\(Int($0.minY))h\(Int($0.height))" } ?? "-")")
             if let frame, isInView(frame, list) {
@@ -276,6 +294,6 @@ final class PitchPerfectListScrollingTests: PitchPerfectTestCase {
             if current.accessibilityPerformEscape() { break }
             view = current.superview
         }
-        ScreenCatalog.settle(0.5)
+        settle(5) { menu.window == nil }
     }
 }

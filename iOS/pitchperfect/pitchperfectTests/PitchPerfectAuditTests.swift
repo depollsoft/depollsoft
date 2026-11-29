@@ -163,7 +163,7 @@ final class SongsAuditTests: PitchPerfectTestCase {
         app.sheet.tap(label: SongEditorSpeech.name(for: (DPKey.majorKeys() as! [DPKey])[7], minor: false))
         app.sheet.tap(id: "checkmark")
         settle { app.topPresented === app.host }
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(app.window)
         app.ui.wait { app.ui.exists(label: "Heart of My Heart, G") }
         XCTAssertFalse(app.ui.exists(label: "Blue Skies, C"),
                        "stored \(DPSongsModel.sharedInstance.currentList.songs.map { "\($0.name ?? "") \($0.key?.friendlyName() ?? "")" }), showing \(app.ui.labels)")
@@ -241,15 +241,23 @@ final class SongsAuditTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         let list = try XCTUnwrap(app.waitForListScrollView())
+        settle { app.songs.listScrollView === list && list.contentSize.height > list.bounds.height + 500 }
         let top = -list.adjustedContentInset.top
         list.setContentOffset(CGPoint(x: 0, y: top + 437), animated: false)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(app.window)
         // The Set Lists screen switches through the store, not through the Songs model.
         DPSongsModel.sharedInstance.currentListId = other.id
-        ScreenCatalog.settle(0.3)
+        settle { app.ui.exists(id: "songs.empty") && app.songs.pendingScrollTarget == nil }
+        ScreenCatalog.flush(app.window)
         DPSongsModel.sharedInstance.currentListId = DPSongsModel.defaultListId
-        ScreenCatalog.settle(0.3)
         let restored = try XCTUnwrap(app.waitForListScrollView())
+        settle {
+            if #available(iOS 18.0, *) {
+                return abs(restored.contentOffset.y - (top + 437)) <= 0.5
+            } else {
+                return restored.contentOffset.y > top + 300
+            }
+        }
         if #available(iOS 18.0, *) {
             XCTAssertEqual(restored.contentOffset.y, top + 437, accuracy: 0.5, "the exact offset, as UIKit kept it")
         } else {
@@ -269,11 +277,12 @@ final class SongsAuditTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         let list = try XCTUnwrap(app.waitForListScrollView())
+        settle { app.songs.listScrollView === list }
         list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top + 500), animated: false)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(app.window)
         app.songs.select(listId: other.id)
-        ScreenCatalog.settle(0.3)
         let shown = try XCTUnwrap(app.waitForListScrollView())
+        settle { abs(shown.contentOffset.y - (-shown.adjustedContentInset.top)) <= 0.5 && app.ui.exists(label: "Other 0, C") }
         XCTAssertEqual(shown.contentOffset.y, -shown.adjustedContentInset.top, accuracy: 0.5)
     }
 
@@ -283,16 +292,17 @@ final class SongsAuditTests: PitchPerfectTestCase {
         let app = try launch()
         app.show(tab: 3)
         app.songs.select(listId: lists[5].id)
-        ScreenCatalog.settle(0.3)
         func chosenIsVisible() -> Bool {
             guard let chosen = app.ui.element(id: "setlist.\(lists[5].id)") else { return false }
             let frame = chosen.accessibilityFrame
             return app.window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
         }
+        settle { chosenIsVisible() }
         XCTAssertTrue(chosenIsVisible())
         // Renaming an earlier list widens it; the chosen position must not be pushed off.
         _ = DPSongsModel.sharedInstance.renameList(lists[0], to: "A much, much longer set list name than before")
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(app.window)
+        settle { app.ui.label(id: "setlist.\(lists[0].id)")?.hasPrefix("A much, much longer") == true && chosenIsVisible() }
         XCTAssertTrue(chosenIsVisible())
     }
 }
@@ -331,7 +341,7 @@ final class InstrumentListPlaceTests: PitchPerfectTestCase {
             let top = -list.adjustedContentInset.top
             XCTAssertGreaterThan(list.contentOffset.y, top + 1, "opens midway")
             list.setContentOffset(CGPoint(x: 0, y: top), animated: false)
-            ScreenCatalog.settle(0.1)
+            ScreenCatalog.flush(app.window)
             app.show(tab: 0)
             app.show(tab: tab)
             let again = try XCTUnwrap(app.waitForListScrollView())
@@ -446,8 +456,11 @@ final class PresentationAuditTests: PitchPerfectTestCase {
         XCTAssertTrue(pipeBanner.isDescendant(of: owner.view))
         guard UIDevice.current.userInterfaceIdiom == .phone else { return } // Settings carries a banner on iPhone only.
         app.openSettings()
-        settle { app.host.presentedViewController != nil }
-        ScreenCatalog.settle(0.2)
+        settle {
+            app.host.presentedViewController != nil
+                && app.descendants(of: BannerHostView.self, in: app.window)
+                    .contains { $0.window != nil && $0.isDescendant(of: app.topPresented.view) }
+        }
         let banners = app.descendants(of: BannerHostView.self, in: app.window)
         let settingsBanner = try XCTUnwrap(banners.first { $0.window != nil && $0.isDescendant(of: app.topPresented.view) })
         XCTAssertNotNil(settingsBanner.banner.rootViewController)

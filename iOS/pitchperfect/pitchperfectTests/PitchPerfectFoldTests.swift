@@ -294,7 +294,11 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
         let app = try launch()
         defer { app.tearDown() }
         app.show(tab: 0)
-        ScreenCatalog.settle(0.3)
+        settle {
+            guard let face = app.descendants(of: MultiTouchSurface.Surface.self, in: app.window)
+                .first(where: { $0.window != nil }) else { return false }
+            return seen.contains { abs($0.width - face.bounds.width) < 0.5 && abs($0.height - face.bounds.height) < 0.5 }
+        }
         let face = try XCTUnwrap(app.descendants(of: MultiTouchSurface.Surface.self, in: app.window)
             .first { $0.window != nil })
         let global = try XCTUnwrap(seen.last { abs($0.width - face.bounds.width) < 0.5
@@ -317,6 +321,12 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
                 app.show(tab: 0)
                 let model = app.models.pitchPipe
                 XCTAssertEqual(model.isClassic, classic)
+                settle {
+                    classic
+                        ? model.classicGeometry.posture != .flat
+                        : (model.geometry.posture != .flat || model.geometry.faceArea.width < bounds.width - 1)
+                }
+                ScreenCatalog.flush(app.window)
                 let cells = classic ? min(model.notes.count, ClassicGeometry.cellCount) : model.notes.count
                 let labels = (0..<cells).map { model.spokenName(at: $0) }
                     + (classic ? [] : ["Octave range C to C", "Octave range F to F"])
@@ -337,7 +347,6 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
         DPSettingsModel.sharedInstance.classicPitchPipe = false
         let app = try launch()
         app.show(tab: 0)
-        ScreenCatalog.settle(0.3)
         func banner() -> BannerHostView? {
             app.descendants(of: BannerHostView.self, in: app.window).first { $0.window != nil }
         }
@@ -345,23 +354,25 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
         func face() -> UIView? {
             app.descendants(of: MultiTouchSurface.Surface.self, in: app.window).first { $0.window != nil }
         }
-        func relayout() {
+        settle { banner() != nil && face() != nil }
+        func relayout(until ready: () -> Bool) {
             let frame = app.window.frame
             app.window.frame = frame.insetBy(dx: 0, dy: 1)
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.flush(app.window)
             app.window.frame = frame
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.flush(app.window)
+            settle { ready() }
         }
         let flat = try XCTUnwrap(banner())
         XCTAssertGreaterThan(top(flat), top(face()), "Flat, the banner docks below the face")
 
         Fold.simulated = { frame in CGRect(x: frame.minX, y: frame.midY - 20, width: frame.width, height: 40) }
-        relayout()
+        relayout { top(banner()) < top(face()) }
         XCTAssertTrue(banner() === flat, "Folded, it is the same banner")
         XCTAssertLessThan(top(banner()), top(face()), "on top of the upper half")
 
         Fold.simulated = nil
-        relayout()
+        relayout { top(banner()) > top(face()) }
         XCTAssertTrue(banner() === flat, "and still the same one laid flat again")
         XCTAssertGreaterThan(top(banner()), top(face()))
         app.tearDown()
@@ -398,7 +409,8 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
             let app = try launch()
             app.host.traitOverrides.layoutDirection = .rightToLeft
             app.show(tab: 0)
-            ScreenCatalog.settle(0.3)
+            settle { app.host.view.effectiveUserInterfaceLayoutDirection == .rightToLeft }
+            ScreenCatalog.flush(app.window)
             XCTAssertEqual(app.host.view.effectiveUserInterfaceLayoutDirection, .rightToLeft,
                            "The face is laid out right to left, or this proves nothing")
             let model = app.models.pitchPipe
@@ -443,8 +455,15 @@ final class CentredOffTheFoldTests: XCTestCase {
                     .centredOffTheFold()
                     .environment(\.layoutDirection, direction))
             window.isHidden = false
-            ScreenCatalog.settle(0.3)
-            let frame = try XCTUnwrap(UIDriver(window).element(label: "Prompt")).accessibilityFrame
+            ScreenCatalog.flush(window)
+            let driver = UIDriver(window)
+            driver.wait {
+                guard let frame = driver.element(label: "Prompt")?.accessibilityFrame else { return false }
+                return direction == .leftToRight
+                    ? abs(frame.maxX - fold.minX) <= 1
+                    : abs(frame.minX - fold.maxX) <= 1
+            }
+            let frame = try XCTUnwrap(driver.element(label: "Prompt")).accessibilityFrame
             if direction == .leftToRight {
                 XCTAssertEqual(frame.minX, 0, accuracy: 1, "\(frame)")
                 XCTAssertEqual(frame.maxX, fold.minX, accuracy: 1, "\(frame)")
