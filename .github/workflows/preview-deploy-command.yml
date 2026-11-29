@@ -11,7 +11,12 @@ concurrency:
 jobs:
   dispatch:
     name: Handle /deploy command
-    if: github.event.issue.pull_request
+    # Filter before spinning up a runner; the script below still enforces exact
+    # trim() === '/deploy' and author_association checks.
+    if: >-
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/deploy') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     permissions:
       actions: write

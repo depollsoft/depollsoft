@@ -102,10 +102,11 @@ final class SettingsPresentationTests: PitchPerfectTestCase {
             window.isHidden = true
             window.rootViewController = nil
         }
-        ScreenCatalog.settle()
         let ui = UIDriver(window)
+        ui.wait { ui.exists(id: "gearshape") }
         ui.tap(id: "gearshape")
-        ScreenCatalog.settle(0.3)
+        ui.wait { !root.refuseNext }
+        ScreenCatalog.flush(window)
         XCTAssertFalse(root.refuseNext, "the first presentation was attempted")
         XCTAssertNil(topPresented(in: window), "UIKit refused it")
         ui.tap(id: "gearshape")

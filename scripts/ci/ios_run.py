@@ -18,6 +18,64 @@ CASE_FINISHED = re.compile(r"^Test [Cc]ase '(.+)' (passed|failed|skipped)(?: on|
 TESTING_STARTED = re.compile(r"^Testing started")
 
 
+def _summarize_sample(sample_text, max_lines=30):
+    """Extract the top of a macOS `sample` Call graph for concise CI logs."""
+    lines = sample_text.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith('Call graph:'):
+            return '\n'.join(lines[index:index + max_lines])
+    return '\n'.join(lines[:max_lines])
+
+
+def sample_startup_stall(simulator, command_pid, elapsed):
+    """Capture a lightweight 1s snapshot when xcodebuild stays silent before Testing started."""
+    try:
+        stamp = time.time_ns()
+        print(f'Startup stall probe at {elapsed:.0f}s (xcodebuild pid={command_pid}):', flush=True)
+        ps_out = subprocess.check_output(
+            ['ps', '-axo', 'pid=,ppid=,%cpu=,stat=,etime=,comm='],
+            text=True, timeout=5,
+        )
+        rows = []
+        child_pids = []
+        interesting_tokens = (
+            'xcodebuild', 'CoreSimulator', 'simctl', 'xctest',
+            'SpringBoard', 'datamigrator', 'backboardd', 'launchd_sim',
+            'DTServiceHub', 'testmanagerd', 'installd', 'lsd',
+        )
+        for line in ps_out.splitlines():
+            fields = line.strip().split(None, 5)
+            if len(fields) < 6:
+                continue
+            pid, ppid, cpu, stat, etime, comm = fields
+            if ppid == str(command_pid):
+                child_pids.append((pid, comm))
+            try:
+                cpu_val = float(cpu)
+            except ValueError:
+                cpu_val = 0.0
+            if (pid == str(command_pid) or ppid == str(command_pid)
+                    or cpu_val >= 5.0
+                    or any(tok in comm for tok in interesting_tokens)):
+                rows.append((cpu_val, f'  pid={pid} ppid={ppid} cpu={cpu}% stat={stat} etime={etime} {comm}'))
+        rows.sort(key=lambda item: item[0], reverse=True)
+        for _, row in rows[:20]:
+            print(row, flush=True)
+
+        targets = [str(command_pid)] + [pid for pid, _ in child_pids[:2]]
+        for pid in targets:
+            destination = Path(f'simulator-{simulator}-{stamp}-startup-{pid}.sample.txt')
+            result = subprocess.run(
+                ['sample', pid, '1', '10', '-mayDie', '-file', str(destination)],
+                capture_output=True, text=True, timeout=15,
+            )
+            if result.returncode == 0 and destination.exists():
+                snippet = _summarize_sample(destination.read_text(errors='replace'))
+                print(f'--- sample pid={pid} ({destination.name}) ---\n{snippet}', flush=True)
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f'Startup stall probe unavailable: {error}', flush=True)
+
+
 def sample_simulator_apps(simulator, command_pid=None):
     """Collect stacks from this device only, without delaying the watchdog."""
     try:
@@ -61,7 +119,7 @@ def signal_command(child, signum):
 
 def run(command, *,
         fail_fast=False, startup_timeout=300, launch_timeout=900, test_timeout=30, shutdown_timeout=15,
-        keep_simulator_booted=False):
+        keep_simulator_booted=False, startup_probe_seconds=0):
     # xcodebuild's own start (reading the test run, installing the host on a simulator
     # still settling after its first boot) has `launch_timeout` to say "Testing started";
     # from there XCTest has `startup_timeout` to start a test.
@@ -84,6 +142,7 @@ def run(command, *,
         started = last_output = last_notice = time.monotonic()
         testing_started = None
         first_test_seen = False
+        startup_probed = False
         active_case = None
         case_started = None
         stopping = None
@@ -140,6 +199,14 @@ def run(command, *,
                 elif fail_fast:
                     launching = testing_started is None and not first_test_seen
                     quiet_limit = launch_timeout if launching else startup_timeout
+                    if (startup_probe_seconds > 0 and not startup_probed
+                            and launching and now - started >= startup_probe_seconds):
+                        startup_probed = True
+                        threading.Thread(
+                            target=sample_startup_stall,
+                            args=(simulator or 'none', child.pid, now - started),
+                            daemon=True,
+                        ).start()
                     if launching and now - started >= launch_timeout:
                         stop(f'xcodebuild did not start testing within {launch_timeout:g}s. See the raw log above.')
                     elif not first_test_seen and not launching and now - testing_started >= startup_timeout:
@@ -180,7 +247,8 @@ if __name__ == '__main__':
         # Scheduled UI jobs build before testing; regular CI reuses its build.
         startup = 900 if 'test' in sys.argv[1:] else 300
         status = run(sys.argv[1:], fail_fast=True, startup_timeout=startup,
-                     keep_simulator_booted=os.environ.get("IOS_KEEP_SIMULATOR_BOOTED") == "true")
+                     keep_simulator_booted=os.environ.get("IOS_KEEP_SIMULATOR_BOOTED") == "true",
+                     startup_probe_seconds=float(os.environ.get("IOS_STARTUP_PROBE_SECONDS", "0")))
     except KeyboardInterrupt:
         status = 130
     raise SystemExit(status if status >= 0 else 128 - status)

@@ -83,7 +83,7 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
     func testTappingARowOpensThatTag() {
         list()
         driver.elements(labelPrefix: "Tag 1478").first?.accessibilityActivate()
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(navigator.shownTags, [1478])
     }
 
@@ -91,7 +91,7 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         seedAfterglow()
         let list = TMScreens.list(key: TagListBehaviorTests.key)
         mountInNavigation(list)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         UIDriver(window).elements(labelPrefix: "Tag 1478").first?.accessibilityActivate()
         let detail = list.router?.path.last?.tagModel
         XCTAssertEqual(detail?.tagId, 1478)
@@ -145,7 +145,7 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
     func testRemovingTheLastRowBringsBackTheEmptyState() {
         list(ids: [669])
         model.remove(at: [0])
-        ScreenCatalog.settle(0.1)
+        driver.wait { self.driver.exists(id: "list.browse") }
         XCTAssertEqual(model.ids, [])
         XCTAssertTrue(driver.exists(id: "list.browse"))
         XCTAssertFalse(driver.isEnabled(label: "Edit"))
@@ -179,9 +179,8 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(alert?.textFields?.first?.text, "Afterglow set")
         XCTAssertEqual(alert?.actions.map { $0.title ?? "" }, ["Cancel", "Rename"])
         alert?.tm_type("Afterglow encore")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         alert?.tm_fire("Rename")
-        ScreenCatalog.settle(0.1)
         spinUntil("the list is renamed") { TMTagLists.name(for: TagListBehaviorTests.key) == "Afterglow encore" }
         spinUntil("the screen is retitled") { self.controller.navigationItem.title == "Afterglow encore" }
     }
@@ -221,7 +220,7 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         router.show(.list(TagListBehaviorTests.key))
         // What tapping a row does on a phone: the tag's detail sits above the list.
         router.showTag(1478, source: nil)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
         TMTagLists.deleteList(TagListBehaviorTests.key)
         waitUntil("the list leaves the stack") { router.path.count == 1 }
         XCTAssertEqual(router.path.first?.tagModel?.tagId, 1478,
@@ -243,7 +242,7 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
     func testAListRenamedElsewhereRetitlesTheScreen() {
         list()
         TMTagLists.renameList(TagListBehaviorTests.key, to: "Tuesday set")
-        ScreenCatalog.settle(0.1)
+        spinUntil("title updates") { self.controller.navigationItem.title == "Tuesday set" }
         XCTAssertEqual(controller.navigationItem.title, "Tuesday set")
     }
 
@@ -310,11 +309,11 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         let create = alert?.actions.first { $0.title == "Create" }
         XCTAssertEqual(create?.isEnabled, false)
         alert?.tm_type("Afterglow set")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(alert?.message, "You already have a list with that name.")
         XCTAssertEqual(alert?.actions.first { $0.title == "Create" }?.isEnabled, false)
         alert?.tm_type("Chorus warmups")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(alert?.actions.first { $0.title == "Create" }?.isEnabled, true)
         XCTAssertEqual(alert?.message, "For example “Easy tags” or “High and lows”")
     }

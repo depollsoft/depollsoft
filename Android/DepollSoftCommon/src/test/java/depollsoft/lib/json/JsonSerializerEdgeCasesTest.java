@@ -1,7 +1,5 @@
 package depollsoft.lib.json;
 
-import android.os.Build;
-
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -20,7 +18,7 @@ import static org.junit.Assert.*;
  * Tests complex object graphs, edge cases, and error handling.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
+@Config(sdk = 35)
 public class JsonSerializerEdgeCasesTest {
 
     // =====================================================================

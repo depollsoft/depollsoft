@@ -2,19 +2,12 @@ package depollsoft.lib.xml;
 
 import static org.junit.Assert.*;
 
-import android.os.Build;
-
 import org.junit.Before;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
 
 /**
  * Unit tests for the XmlAttribute class.
  */
-@RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
 public class XmlAttributeTest {
 
     private XmlAttribute attribute;

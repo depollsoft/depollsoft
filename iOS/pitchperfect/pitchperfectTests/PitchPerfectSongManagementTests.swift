@@ -257,12 +257,12 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         XCTAssertEqual(app.ui.label(id: "songs.empty.add"), "Add a song")
         XCTAssertFalse(app.ui.exists(id: "songs.empty.addFrom"), "no other list has songs to add")
         app.ui.tap(id: "songs.empty.add")
-        settle { app.topPresented !== app.host }
+        settle { app.topPresented !== app.host && app.sheet.exists(label: "Song title") }
         XCTAssertTrue(app.sheet.exists(label: "Song title"), "it opens the song editor")
         app.sheet.tap(id: "xmark")
         settle { app.topPresented === app.host }
         seedSongs(["Blue Skies", "Shenandoah"])
-        ScreenCatalog.settle(0.2)
+        app.ui.wait { app.ui.exists(label: "Blue Skies, C") && app.ui.exists(label: "Shenandoah, C") }
         XCTAssertFalse(app.ui.exists(id: "songs.empty"))
         XCTAssertFalse(app.ui.exists(id: "songs.empty.add"))
         XCTAssertTrue(app.ui.exists(label: "Blue Skies, C"))
@@ -281,7 +281,12 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         Fold.simulated = { _ in fold }
         defer { Fold.simulated = nil }
         app.window.frame.size.width = 520
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(app.window)
+        app.ui.wait {
+            guard let add = app.ui.element(id: "songs.empty.add")?.accessibilityFrame,
+                  let from = app.ui.element(id: "songs.empty.addFrom")?.accessibilityFrame else { return false }
+            return from.maxX <= fold.minX && abs(add.width - from.width) <= 0.5 && from.height > add.height
+        }
         let add = try XCTUnwrap(app.ui.element(id: "songs.empty.add")).accessibilityFrame
         let from = try XCTUnwrap(app.ui.element(id: "songs.empty.addFrom")).accessibilityFrame
         XCTAssertGreaterThanOrEqual(from.minX, 0, "\(from)")
@@ -312,7 +317,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         let app = try songsTab()
         app.ui.tap(id: "pencil")
         app.ui.tap(id: "plus")
-        settle { app.topPresented !== app.host }
+        settle { app.topPresented !== app.host && app.sheet.exists(label: "Song title") }
         let sheet = app.sheet
         XCTAssertTrue(sheet.exists(label: "Song title"))
         XCTAssertEqual(sheet.label(id: "xmark"), "Close")
@@ -331,7 +336,7 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         app.ui.tap(id: "pencil")
         for _ in 0..<2 {
             app.ui.tap(id: "plus")
-            settle { app.topPresented !== app.host }
+            settle { app.topPresented !== app.host && app.sheet.exists(id: "checkmark") }
             app.sheet.tap(id: "checkmark")
             XCTAssertTrue(app.sheet.exists(id: "songTitleError"), "a blank title says it is required")
             XCTAssertTrue(app.topPresented !== app.host, "and the editor stays open")
@@ -346,7 +351,11 @@ final class PitchPerfectSongManagementTests: PitchPerfectTestCase {
         let app = try songsTab()
         app.ui.tap(id: "pencil")
         app.ui.tap(id: "song.edit")
-        settle { app.topPresented !== app.host }
+        settle {
+            app.topPresented !== app.host
+                && app.descendants(of: UITextField.self, in: app.topPresented.view).first?.text != nil
+                && (app.sheet.exists(label: "Edit Song") || app.navigationTitles.contains("Edit Song"))
+        }
         XCTAssertEqual(app.descendants(of: UITextField.self, in: app.topPresented.view).first?.text, "Blue Skies")
         XCTAssertTrue(app.sheet.exists(label: "Edit Song") || app.navigationTitles.contains("Edit Song"))
     }

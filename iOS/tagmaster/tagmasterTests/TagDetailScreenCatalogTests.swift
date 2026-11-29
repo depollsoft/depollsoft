@@ -140,10 +140,10 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
         let router = TMRouter()
         window.rootViewController = UIHostingController(rootView: TMStackRoot(router: router))
         window.makeKeyAndVisible()
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: window)
         router.showTag(detail.tagId, source: detail.source)
         detail.model = router.path.last?.tagModel
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: window)
     }
 
     /// iPad: the app's split, Home in the list column and the tag beside it
@@ -153,12 +153,12 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
         let router = TMRouter()
         window.rootViewController = UIHostingController(rootView: TMSplitRoot(router: router))
         window.makeKeyAndVisible()
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: window)
         if let detail {
             router.showTag(detail.tagId, source: detail.source)
             detail.model = router.detail
         }
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: window)
     }
 
     var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -179,7 +179,7 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
 
     func select(page: Int, in detail: TMCatalogDetail) {
         detail.model?.selectedPage = TagDetailModel.Page(rawValue: page)!
-        ScreenCatalog.settle(0.6)
+        ScreenCatalog.settleForCapture(0.6, window: window)
     }
 
     /// Stops the quartet so it is captured at rest.
@@ -204,7 +204,7 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
         detail.model?.actionsPresented = false
         detail.model?.pickerSource = nil
         detail.model?.summary.ratingDialogPresented = false
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.settleForCapture(0.5, window: window)
     }
 
     // MARK: - iPhone
@@ -269,7 +269,7 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
             held = TMHeldTagLoad()
             let pending = makeDetail(tagId: TMHeldTagLoad.heldId)
             showOnPhone(pending, style: style)
-            ScreenCatalog.settle(0.3)
+            ScreenCatalog.settleForCapture(0.3, window: window)
             stillQuartet(in: pending)
             snap("phone-loading-\(style == .dark ? "dark" : "light")")
             held?.release()
@@ -333,7 +333,7 @@ class TagDetailScreenCatalogTests: TMBehaviorTestCase {
         held = TMHeldTagLoad()
         let pending = makeDetail(tagId: TMHeldTagLoad.heldId, source: TMCatalogSource([TMHeldTagLoad.heldId].map(Int.init)))
         showOnPad(pending)
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.settleForCapture(0.3, window: window)
         stillQuartet(in: pending)
         snap("pad-loading-light")
         held?.release()

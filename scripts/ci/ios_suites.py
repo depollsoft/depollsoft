@@ -10,25 +10,24 @@ import xml.etree.ElementTree as ET
 import ios_run
 from ios_test_results import check_durations, validate
 
-# Unit suites run on every PR. The `-ui` suites are the XCUITest residue that
-# still needs a real app launch (launch metrics, software keyboard, rotation
-# hit targets, system sheets, store screenshot capture); they run only with
-# --extended (weekly schedule and workflow_dispatch). Everything else the UI
-# bundles used to check now lives in the in-process unit targets.
+# Unit suites run on every PR. Pitch Perfect's scheme runs both pitchperfectTests
+# and pitchperfectlibTests in one xcodebuild invocation; Tag Master's scheme runs
+# tagmasterTests while tagmasterUITests lives in its own scheme (mirroring
+# pitchperfectUITests). The `-ui` suites are the XCUITest residue that still
+# needs a real app launch (launch metrics, software keyboard, rotation hit
+# targets, system sheets, store screenshot capture); they run only with
+# --extended (weekly schedule and workflow_dispatch).
 SUITES = {
-    'pitchperfect': ('pitchperfect', ['pitchperfectTests'], []),
+    'pitchperfect': ('pitchperfect', ['pitchperfectTests', 'pitchperfectlibTests'], []),
     'tagmaster': ('tagmaster', ['tagmasterTests'], []),
-    'pitchperfectlib': ('pitchperfectlib', [], []),
-    'tagmaster-ui': ('tagmaster', ['tagmasterUITests'], []),
+    'tagmaster-ui': ('tagmasterUITests', ['tagmasterUITests'], []),
     'pitchperfect-ui': ('pitchperfectUITests', ['pitchperfectUITests'], []),
 }
 
 
-# Suites that share one runner job. Every job pays for checkout, artifact
-# download and a simulator boot before its first test, so a suite whose tests
-# finish in under a second (pitchperfectlib) rides along with its app's suite
-# instead of occupying a macOS runner of its own.
-JOBS = {'pitchperfectlib': 'pitchperfect'}
+# Optional mapping for suites that share one runner job (empty now that
+# pitchperfectlibTests runs inside the pitchperfect scheme).
+JOBS = {}
 
 
 def is_ui(suite):
@@ -98,6 +97,11 @@ def summarize(directory, expected):
         try:
             summary = json.loads((directory / f'{suite}-summary.json').read_text())
             validate(summary)
+            required_targets = set(SUITES[suite][1])
+            passed_targets = set(summary.get('passedTargets', []))
+            missing_targets = sorted(required_targets - passed_targets)
+            if missing_targets:
+                raise ValueError('Missing passing test target(s): ' + ', '.join(missing_targets))
             report = ET.parse(directory / f'{suite}-junit.xml')
             check_durations(report, case_timeout(suite))
             coverage = json.loads((directory / f'{suite}-coverage.json').read_text())
@@ -136,7 +140,8 @@ def main():
     if args.action == 'run':
         return ios_run.run(command(args.suite, args.destination), fail_fast=True,
                            test_timeout=case_timeout(args.suite),
-                           keep_simulator_booted=True)
+                           keep_simulator_booted=True,
+                           startup_probe_seconds=float(os.environ.get('IOS_STARTUP_PROBE_SECONDS', '0')))
     text, errors = summarize(args.directory, json.loads(os.environ['IOS_TEST_MATRIX']))
     Path('ios-ci-comment.md').write_text(text)
     print(text)

@@ -179,7 +179,7 @@ final class SearchBehaviorTests: TMBehaviorTestCase {
                 .environment(\.dynamicTypeSize, size)
                 .frame(width: width))
             mount(host, size: CGSize(width: width, height: 200))
-            ScreenCatalog.settle(0.2)
+            ScreenCatalog.flush(window)
             return host.view
         }
         let wide = mountRow(width: 360)

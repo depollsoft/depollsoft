@@ -8,12 +8,6 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'io.github.takahirom.roborazzi'
 
-repositories {
-    maven { url = 'https://maven.fabric.io/public' }
-    google()
-    mavenCentral()
-}
-
 ext {
 }
 
@@ -128,9 +122,11 @@ android {
 
         // Robolectric holds one sandbox, and one instrumented android-all jar, per distinct
         // @Config. The migrated screen tests add several, so the default test heap is no longer
-        // enough. This only sizes the test JVM; nothing about the app changes.
+        // enough. This only sizes the test JVM; nothing about the app changes. CI passes
+        // `-PtestMaxHeapSize=2560m` to stay comfortably within the 7.8 GiB runner budget.
+        def configuredTestHeap = providers.gradleProperty('testMaxHeapSize').getOrElse('4g')
         unitTests.all { test ->
-            test.maxHeapSize = '4g'
+            test.maxHeapSize = configuredTestHeap
         }
         // Disable animations for faster/more reliable UI tests in CI
         animationsDisabled = true
@@ -160,6 +156,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            vcsInfo {
+                include = false
+            }
+        }
         release {
             signingConfig signingConfigs.release
         }
@@ -179,8 +180,22 @@ android {
 }
 
 
+androidComponents {
+    // Pin debug versionCode to a constant above historical YYMMdd*1000 codes so midnight
+    // date rollovers don't bust debug caches while `adb install -r` still upgrades cleanly.
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(1_000_000_000)
+        }
+    }
+}
+
 apply plugin: 'com.google.gms.google-services'
 apply plugin: 'com.google.firebase.crashlytics'
+
+android.buildTypes.debug.firebaseCrashlytics {
+    mappingFileUploadEnabled = false
+}
 
 // Screenshot goldens live beside the tests so a port can be diffed against the View-era
 // rendering: `recordRoborazziDebug` writes them, `compareRoborazziDebug` diffs against them.

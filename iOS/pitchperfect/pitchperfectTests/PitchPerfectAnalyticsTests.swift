@@ -240,15 +240,13 @@ final class PitchPerfectAnalyticsTests: PitchPerfectTestCase {
     func testSetListsAndSettingsAreScreens() throws {
         let app = try launch()
         app.show(tab: 3)
+        settle { self.analytics.screens.last == "songs" }
         app.songs.manageSetLists()
-        settle { app.navigationTitles.contains("Set Lists") }
-        ScreenCatalog.settle(0.2)
+        settle { app.navigationTitles.contains("Set Lists") && self.analytics.screens.last == "set_lists" }
         app.songs.showingManage = false
-        settle { !app.navigationTitles.contains("Set Lists") }
-        ScreenCatalog.settle(0.2)
+        settle { !app.navigationTitles.contains("Set Lists") && self.analytics.screens.last == "songs" }
         app.songs.showingSettings = true
-        settle { app.navigationTitles.contains("Settings") }
-        ScreenCatalog.settle(0.2)
+        settle { app.navigationTitles.contains("Settings") && self.analytics.screens.last == "settings" }
         XCTAssertEqual(Array(analytics.screens.suffix(4)), ["songs", "set_lists", "songs", "settings"])
         app.resetSettings()
     }

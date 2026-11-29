@@ -57,7 +57,7 @@
     "name": "Tag Master",
     "module": "TagMaster",
     "bundle_id": "depollsoft.tagmaster",
-    "ios_scheme": "tagmaster",
+    "ios_scheme": "tagmasterUITests",
     "scenes": [
       "01-home",
       "02-browse",

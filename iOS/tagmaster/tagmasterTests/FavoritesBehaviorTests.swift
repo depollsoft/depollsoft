@@ -119,7 +119,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         seedLists(lists: FavoritesBehaviorTests.twoLists)
         let home = TMScreens.home()
         mountInNavigation(home)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         let driver = UIDriver(window)
         driver.tap(id: "home.lists.teachable")
         driver.tap(id: "home.list.chorus-warmups-list")
@@ -162,7 +162,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         home(lists: FavoritesBehaviorTests.twoLists)
         model.confirmDelete("afterglow-set-k3f9")
         presentedAlert()?.tm_fire("Cancel")
-        ScreenCatalog.settle(0.1)
+        spinUntil("delete prompt clears") { self.model.deletePrompt == nil }
         XCTAssertNil(model.deletePrompt)
         XCTAssertEqual(TMTagLists.customKeys().count, 2)
     }
@@ -176,7 +176,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(TMTagLists.customKeys(), ["chorus-warmups-list"])
         model.deleteList("chorus-warmups-list")
         XCTAssertFalse(model.isEditing, "…until nothing is left to edit")
-        ScreenCatalog.settle(0.1)
+        driver.wait { !self.driver.isEnabled(label: "Edit") && !self.driver.exists(label: "Done") }
         XCTAssertFalse(driver.isEnabled(label: "Edit"))
         XCTAssertFalse(driver.exists(label: "Done"))
     }
@@ -201,9 +201,9 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(alert?.actions.map { $0.title ?? "" }, ["Cancel", "Create"])
 
         alert?.tm_type("Afterglow set")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         alert?.tm_fire("Create")
-        ScreenCatalog.settle(0.1)
+        spinUntil("list created") { TMTagLists.customKeys().count == 1 }
         XCTAssertEqual(TMTagLists.customKeys().map { TMTagLists.name(for: $0) }, ["Afterglow set"])
         XCTAssertEqual(model.customKeys.map { model.listNames[$0] }, ["Afterglow set"])
         XCTAssertFalse(model.pendingRefresh, "Home's own change leaves nothing waiting behind it")
@@ -216,9 +216,9 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(alert?.title, "Rename list")
         XCTAssertEqual(alert?.textFields?.first?.text, "Afterglow set")
         alert?.tm_type("Afterglow encore")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         alert?.tm_fire("Rename")
-        ScreenCatalog.settle(0.1)
+        driver.wait { self.driver.label(id: "home.list.afterglow-set-k3f9")?.contains("Afterglow encore") == true }
         XCTAssertEqual(TMTagLists.name(for: "afterglow-set-k3f9"), "Afterglow encore")
         XCTAssertEqual(driver.label(id: "home.list.afterglow-set-k3f9")?.contains("Afterglow encore"), true)
     }
@@ -233,7 +233,9 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(model.favorites, seeded)
         // The list is lazy: bring the last favourite into view before reading the rows.
         model.didStep(to: 122)
-        ScreenCatalog.settle(0.3)
+        driver.wait {
+            self.driver.elements(labelPrefix: "Tag ").compactMap(\.accessibilityLabel).contains { $0.contains("Tag ID 122") }
+        }
         let rows = driver.elements(labelPrefix: "Tag ").compactMap(\.accessibilityLabel)
         let shown = seeded.filter { id in rows.contains { $0.contains("Tag ID \(id)") } }
         XCTAssertTrue(shown.contains(122), "The last favourite can be brought into view")
@@ -332,7 +334,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         let row = driver.elements(labelPrefix: "Tag 669").first
         XCTAssertNotNil(row)
         XCTAssertTrue(row?.accessibilityActivate() ?? false)
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(navigator.shownTags, [669])
     }
 
@@ -349,9 +351,9 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(Set(alert?.actions.map { $0.title ?? "" } ?? []), ["Cancel", "Open"])
         XCTAssertEqual(alert?.actions.first { $0.title == "Cancel" }?.style, .cancel)
         alert?.tm_type("1809")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         alert?.tm_fire("Open")
-        ScreenCatalog.settle(0.1)
+        spinUntil("tag opened") { self.navigator.shownTags == [1809] }
         XCTAssertEqual(navigator.shownTags, [1809])
     }
 
@@ -474,7 +476,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
     func testAListAddedElsewhereAppearsOnHome() {
         home(lists: [FavoritesBehaviorTests.twoLists[0]])
         _ = TMTagLists.createList(named: "Chorus warmups")
-        ScreenCatalog.settle(0.1)
+        driver.wait { self.driver.identifiers.contains { $0.hasPrefix("home.list.chorus-warmups") } }
         XCTAssertEqual(model.customKeys.count, 2)
         XCTAssertTrue(driver.identifiers.contains { $0.hasPrefix("home.list.chorus-warmups") })
     }
@@ -487,7 +489,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertTrue(model.expanded)
         XCTAssertEqual(model.selectedTagId, 1478)
         controller.tm_didStep(toTagId: 1478)
-        ScreenCatalog.settle(0.3)
+        driver.wait { self.driver.elements(labelPrefix: "Tag 1478").first?.accessibilityTraits.contains(.selected) == true }
         XCTAssertEqual(driver.elements(labelPrefix: "Tag 1478").first?.accessibilityTraits.contains(.selected), true)
         XCTAssertEqual(driver.elements(labelPrefix: "Tag 669").first?.accessibilityTraits.contains(.selected), false)
         navigator.currentSplitTagId = 42

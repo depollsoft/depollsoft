@@ -50,13 +50,24 @@ jobs:
       - name: Download geoip data using gsutil
         run: gsutil -m cp -r gs://depollsoft-build-data/node_modules/geoip-lite/data node_modules/geoip-lite/
 
-      - uses: whoan/docker-build-with-cache-action@79574702d64f46f39ecaf1f1d771d45230e10b93
+      - name: Log in to Google Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
+          registry: gcr.io
           username: _json_key
           password: "${{ secrets.GCP_SA_KEY }}"
-          registry: gcr.io
-          image_name: api
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build and push API image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
           context: api
+          push: true
+          tags: gcr.io/${{ secrets.GCP_PROJECT_ID }}/api:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Deploy to Cloud Run
         uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d

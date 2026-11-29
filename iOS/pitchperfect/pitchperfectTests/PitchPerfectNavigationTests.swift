@@ -127,6 +127,7 @@ final class NotesAndKeysTests: PitchPerfectTestCase {
         NotePlayer.shared.pressBegan(note)
         XCTAssertTrue(note.isPlaying)
         app.show(tab: 2)
+        app.ui.wait(5) { !note.isPlaying }
         XCTAssertFalse(note.isPlaying)
     }
 

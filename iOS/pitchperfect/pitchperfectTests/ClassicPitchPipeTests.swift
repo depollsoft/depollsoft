@@ -270,7 +270,7 @@ final class ClassicPitchPipeScreenTests: PitchPerfectTestCase {
         XCTAssertEqual(control.selectedSegmentIndex, 0)
         control.selectedSegmentIndex = 1
         control.sendActions(for: .valueChanged)
-        ScreenCatalog.settle(0.2)
+        app.ui.wait { app.models.pitchPipe.isHighRange && app.ui.exists(label: "E, octave 5") }
         XCTAssertTrue(app.models.pitchPipe.isHighRange)
         XCTAssertFalse(DPNote.c4().isPlaying)
         XCTAssertTrue(app.ui.exists(label: "F, octave 4"))
@@ -336,15 +336,17 @@ final class ClassicPitchPipeCatalogTests: PitchPerfectTestCase {
         // The hosted app can't rotate; a landscape phone is the window at its size,
         // with the compact height that shrinks the bars.
         let size = app.window.bounds.size
+        let landscape = CGSize(width: max(size.width, size.height), height: min(size.width, size.height))
         app.window.traitOverrides.verticalSizeClass = .compact
-        app.window.frame = CGRect(origin: .zero, size: CGSize(width: max(size.width, size.height),
-                                                               height: min(size.width, size.height)))
-        ScreenCatalog.settle(0.5)
+        app.window.frame = CGRect(origin: .zero, size: landscape)
+        ScreenCatalog.flush(app.window)
         if UIDevice.current.userInterfaceIdiom == .phone {
+            settle { !app.models.pitchPipe.classicGeometry.stacked }
             // A phone's well is short turned: the readout goes beside the range control.
             // (An iPad's stays tall enough to stack them.)
             XCTAssertFalse(app.models.pitchPipe.classicGeometry.stacked)
         }
+        ScreenCatalog.settleForCapture(0.5, window: app.window)
         app.ui.tap(label: "A, octave 4")
         capture("landscape", app)
     }

@@ -452,11 +452,13 @@ final class TMDuoTests: TMBehaviorTestCase {
         let sheet = try XCTUnwrap(TMPresentingAnchor.top(host) as? UIAlertController)
         open(host)
         spinUntil("the book takes the tag with the sheet up") { router.expanded && router.hasDetail }
+        settle()
         // A tap outside: UIKit dismisses it and tells its delegate; no action runs.
         let presentation = try XCTUnwrap(sheet.popoverPresentationController)
         sheet.dismiss(animated: false)
         presentation.delegate?.presentationControllerDidDismiss?(presentation)
         spinUntil("the tap clears the request") { !model.actionsPresented }
+        spinUntil("the sheet finishes dismissing") { !(TMPresentingAnchor.top(host) is UIAlertController) }
         settle()
         XCTAssertFalse(TMPresentingAnchor.top(host) is UIAlertController, "and the sheet doesn't come back")
     }

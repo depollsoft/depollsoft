@@ -419,9 +419,26 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Check installed Android SDK
+        id: android-sdk
+        run: python3 scripts/ci/android_sdk.py
+
+      - name: Install missing Android SDK packages
+        if: steps.android-sdk.outputs.available != 'true' && steps.android-sdk.outputs.manager == 'true'
+        timeout-minutes: 5
+        run: python3 scripts/ci/android_sdk.py --install
+
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        if: steps.android-sdk.outputs.available != 'true' && steps.android-sdk.outputs.manager != 'true'
+        timeout-minutes: 5
         with:
           packages: "platform-tools platforms;android-35 platforms;android-37.2 build-tools;36.0.0"
+
+      - name: Verify Android SDK
+        run: python3 scripts/ci/android_sdk.py --require
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
 
       - name: Isolate Ruby gems
         run: |
@@ -568,31 +585,102 @@ jobs:
           fi
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
 
+      - name: Show Xcode version
+        id: xcode
+        run: |
+          xcodebuild -version
+          XCODE_VERSION=$(xcodebuild -version | head -1 | sed 's/Xcode //')
+          echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           ruby-version: "3.3"
           bundler-cache: true
           working-directory: iOS
 
-      - name: Cache SPM dependencies
+      # Share the same two-tier SPM cache keys as ios-app-tests.yml and
+      # pr-preview.yml so preview deploys reuse warm checkouts immediately.
+      - name: Cache resolved SPM checkout
+        id: spm_checkout
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            iOS/SourcePackages
-            ~/Library/Caches/org.swift.swiftpm
-          key: deploy-spm-v2-${{ runner.os }}-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          path: iOS/SourcePackages
+          key: >-
+            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+
+      - name: Cache SPM downloads
+        if: steps.spm_checkout.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: >-
+            spm-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
           restore-keys: |
-            deploy-spm-v2-${{ runner.os }}-
+            spm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-
+
+      # Reuse the per-app Release LLVM CAS caches populated by pr-preview.yml so
+      # /deploy archives skip recompiling Firebase/gRPC/Facebook/Abseil and Swift.
+      # Restore each app's cache separately and stage it into its own directory so
+      # two CAS indexes never overwrite each other; APFS-clone if only one hit.
+      - name: Restore Pitch Perfect Xcode compilation cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: >-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-release-ios-pitchperfect-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+          restore-keys: |
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-release-ios-pitchperfect-
+
+      - name: Stage Pitch Perfect Xcode compilation cache
+        working-directory: iOS
+        run: |
+          rm -rf .xcode-cas-pitchperfect
+          if [ -d .xcode-cas ]; then
+            mv .xcode-cas .xcode-cas-pitchperfect
+          fi
+
+      - name: Restore Tag Master Xcode compilation cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/.xcode-cas
+          key: >-
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-release-ios-tagmaster-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+          restore-keys: |
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-release-ios-tagmaster-
+
+      - name: Stage Tag Master Xcode compilation cache
+        working-directory: iOS
+        run: |
+          rm -rf .xcode-cas-tagmaster
+          if [ -d .xcode-cas ]; then
+            mv .xcode-cas .xcode-cas-tagmaster
+          fi
+          if [ ! -d .xcode-cas-pitchperfect ] && [ -d .xcode-cas-tagmaster ]; then
+            cp -cR .xcode-cas-tagmaster .xcode-cas-pitchperfect
+          elif [ ! -d .xcode-cas-tagmaster ] && [ -d .xcode-cas-pitchperfect ]; then
+            cp -cR .xcode-cas-pitchperfect .xcode-cas-tagmaster
+          fi
+          mkdir -p .xcode-cas-pitchperfect .xcode-cas-tagmaster
 
       - name: Resolve SPM dependencies
         working-directory: iOS
+        env:
+          SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
         run: |
-          for attempt in 1 2; do
-            xcodebuild -resolvePackageDependencies \
-              -workspace iOS.xcworkspace \
-              -scheme pitchperfect \
-              -clonedSourcePackagesDirPath SourcePackages
-            missing=0
+          check_artifacts() {
+            local missing=0
             for artifact in \
               facebook-ios-sdk/FBSDKCoreKit/FBSDKCoreKit.xcframework \
               facebook-ios-sdk/FBSDKCoreKit_Basics/FBSDKCoreKit_Basics.xcframework \
@@ -610,7 +698,27 @@ jobs:
                 missing=1
               fi
             done
-            if [ "$missing" -eq 0 ]; then
+            return "$missing"
+          }
+
+          if [ -f SourcePackages/workspace-state.json ] \
+            && ! grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
+            echo "Restored SourcePackages was resolved under another work root; resolving cleanly."
+            rm -rf SourcePackages
+          elif [ "$SPM_CHECKOUT_HIT" = true ] \
+            && [ -f SourcePackages/workspace-state.json ] \
+            && check_artifacts; then
+            echo "Verified exact SPM checkout cache hit; skipping -resolvePackageDependencies."
+            exit 0
+          fi
+
+          for attempt in 1 2; do
+            echo "Resolving SPM dependencies (attempt $attempt/2)"
+            xcodebuild -resolvePackageDependencies \
+              -workspace iOS.xcworkspace \
+              -scheme pitchperfect \
+              -clonedSourcePackagesDirPath SourcePackages
+            if check_artifacts; then
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."
@@ -749,6 +857,8 @@ jobs:
           TESTFLIGHT_TESTER_EMAIL: ${{ secrets.TESTFLIGHT_TESTER_EMAIL }}
           PR_NUMBER: ${{ inputs.pr-number }}
           PR_TITLE: ${{ needs.validate-pr.outputs.pr-title }}
+          XCODE_CAS_PATH_PITCHPERFECT: ${{ github.workspace }}/iOS/.xcode-cas-pitchperfect
+          XCODE_CAS_PATH_TAGMASTER: ${{ github.workspace }}/iOS/.xcode-cas-tagmaster
         run: bundle exec fastlane deploy_private
 
       - name: Package refreshed iOS signing repository

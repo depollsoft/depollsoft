@@ -42,7 +42,8 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES">
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
@@ -52,6 +53,29 @@
             ReferencedContainer = "container:pitchperfect.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
+      <CodeCoverageTargets>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC369C151E8FFF007C46DB"
+            BuildableName = "pitchperfect.app"
+            BlueprintName = "pitchperfect"
+            ReferencedContainer = "container:pitchperfect.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC36EE151E9079007C46DB"
+            BuildableName = "libpitchperfectlib.a"
+            BlueprintName = "pitchperfectlib"
+            ReferencedContainer = "container:pitchperfectlib/pitchperfectlib.xcodeproj">
+         </BuildableReference>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "63DC3732151E9263007C46DB"
+            BuildableName = "libdepolllib.a"
+            BlueprintName = "depolllib"
+            ReferencedContainer = "container:../depolllib/depolllib.xcodeproj">
+         </BuildableReference>
+      </CodeCoverageTargets>
       <Testables>
          <TestableReference skipped = "NO">
             <BuildableReference

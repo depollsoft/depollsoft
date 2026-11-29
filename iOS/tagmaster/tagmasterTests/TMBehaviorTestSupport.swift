@@ -312,13 +312,12 @@ class TMBehaviorTestCase: XCTestCase {
                    file: StaticString = #filePath,
                    line: UInt = #line,
                    _ condition: @escaping () -> Bool) {
-        if condition() { return }
-        let predicate = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition() && Date() < deadline {
             self.window?.layoutIfNeeded()
-            return condition()
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [predicate], timeout: timeout), .completed,
-                       "Timed out waiting for \(description)", file: file, line: line)
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+        }
+        XCTAssertTrue(condition(), "Timed out waiting for \(description)", file: file, line: line)
     }
 
     /// Waits by pumping the main run loop instead of through

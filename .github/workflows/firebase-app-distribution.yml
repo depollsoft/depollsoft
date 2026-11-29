@@ -166,6 +166,22 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Cache firebase-tools
+        id: firebase_cli_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/firebase-tools
+          key: firebase-tools-${{ runner.os }}-node22-15.37.0
+
+      - name: Install firebase-tools
+        if: steps.firebase_cli_cache.outputs.cache-hit != 'true'
+        shell: bash
+        # zizmor: ignore[adhoc-packages] exact version pinned and cached across jobs
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.cache/firebase-tools
+          npm install --prefix ~/.cache/firebase-tools --no-audit --no-fund firebase-tools@15.37.0
+
       - name: Configure Firebase credentials
         id: firebase
         env:
@@ -207,7 +223,7 @@ jobs:
           test -f "$apk"
           release_notes="$(printf 'PR #%s: %s\nLatest commit: %s\nCommit: %s' \
             "$PR_NUMBER" "$PR_TITLE" "$COMMIT_MESSAGE" "$COMMIT_SHA")"
-          npx --yes firebase-tools@15.37.0 \
+          ~/.cache/firebase-tools/node_modules/.bin/firebase \
             appdistribution:distribute "$apk" \
             --app "$MATRIX_FIREBASE_APP_ID" \
             --groups "$TESTER_GROUPS" \
@@ -222,23 +238,20 @@ jobs:
           rm -rf preview-artifacts
 
   ios-build:
-    name: Build iOS — ${{ matrix.app }}
+    name: Build iOS
     needs: metadata
     if: >-
       needs.metadata.result == 'success' &&
       needs.metadata.outputs.ios-any == 'true'
     # The Xcode PR Preview archived with, so export matches the archive.
+    # Export all selected iOS archives on one macOS runner so we pay queue,
+    # checkout, Ruby setup, and match restore once instead of twice.
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      MATRIX_APP: ${{ matrix.app }}
-      MATRIX_ARCHIVE: ${{ matrix.archive }}
+      IOS_MATRIX: ${{ needs.metadata.outputs.ios-matrix }}
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
-    strategy:
-      fail-fast: false
-      # The apps PR Preview built; see the metadata job.
-      matrix: ${{ fromJSON(needs.metadata.outputs.ios-matrix) }}
 
     steps:
       - name: Checkout trusted distribution tooling
@@ -261,14 +274,16 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Expand unsigned archive
+      - name: Expand unsigned archives
         shell: bash
         run: |
           set -euo pipefail
-          zip="preview-artifacts/ios/$MATRIX_ARCHIVE.zip"
-          test -f "$zip"
-          ditto -x -k "$zip" preview-artifacts/ios
-          test -d "preview-artifacts/ios/$MATRIX_ARCHIVE"
+          jq -r '.include[].archive' <<< "$IOS_MATRIX" | while IFS= read -r archive; do
+            zip="preview-artifacts/ios/$archive.zip"
+            test -f "$zip"
+            ditto -x -k "$zip" preview-artifacts/ios
+            test -d "preview-artifacts/ios/$archive"
+          done
 
       - name: Select Xcode
         id: xcode
@@ -307,7 +322,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          run_key="$GITHUB_RUN_ID-$MATRIX_APP"
+          run_key="$GITHUB_RUN_ID-ios"
           source="$RUNNER_TEMP/match-source-$run_key"
           remote="$RUNNER_TEMP/match-remote-$run_key.git"
           archive="$RUNNER_TEMP/match-$run_key.tgz"
@@ -335,7 +350,7 @@ jobs:
           git clone --bare "$source" "$remote"
           echo "git-url=file://$remote" >> "$GITHUB_OUTPUT"
 
-      - name: Export signed private IPA
+      - name: Export signed private IPAs
         working-directory: iOS
         env:
           APP_STORE_CONNECT_API_KEY_CONTENT: >-
@@ -348,19 +363,23 @@ jobs:
           DEVELOPER_DIR: ${{ steps.xcode.outputs.developer-dir }}
           MATCH_GIT_URL: ${{ steps.signing.outputs.git-url }}
         shell: bash
-        run: >-
-          bundle exec fastlane export_firebase_private
-          app:"$MATRIX_APP"
-          archive:"$GITHUB_WORKSPACE/preview-artifacts/ios/$MATRIX_ARCHIVE"
+        run: |
+          set -euo pipefail
+          jq -r '.include[] | [.app, .archive] | @tsv' <<< "$IOS_MATRIX" | while IFS=$'\t' read -r app archive; do
+            echo "::group::Export $app"
+            bundle exec fastlane export_firebase_private \
+              app:"$app" \
+              archive:"$GITHUB_WORKSPACE/preview-artifacts/ios/$archive"
+            echo "::endgroup::"
+          done
 
-      - name: Upload signed IPA artifact
+      - name: Upload signed IPA artifacts
         # v7
         uses: >-
           actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: >-
-            firebase-ios-${{ github.event.workflow_run.id }}-${{ matrix.app }}
-          path: iOS/build/${{ matrix.ipa }}
+          name: firebase-ios-${{ github.event.workflow_run.id }}
+          path: iOS/build/*.ipa
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -369,8 +388,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          app="$MATRIX_APP"
-          run_key="$GITHUB_RUN_ID-${app}"
+          run_key="$GITHUB_RUN_ID-ios"
           rm -f "$RUNNER_TEMP/match-${run_key}.tgz"
           rm -rf \
             "$RUNNER_TEMP/match-source-${run_key}" \
@@ -398,8 +416,7 @@ jobs:
         uses: >-
           actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: >-
-            firebase-ios-${{ github.event.workflow_run.id }}-${{ matrix.app }}
+          name: firebase-ios-${{ github.event.workflow_run.id }}
           path: signed-ios
 
       - name: Set up Node.js 22
@@ -408,6 +425,22 @@ jobs:
           actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "22"
+
+      - name: Cache firebase-tools
+        id: firebase_cli_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/firebase-tools
+          key: firebase-tools-${{ runner.os }}-node22-15.37.0
+
+      - name: Install firebase-tools
+        if: steps.firebase_cli_cache.outputs.cache-hit != 'true'
+        shell: bash
+        # zizmor: ignore[adhoc-packages] exact version pinned and cached across jobs
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.cache/firebase-tools
+          npm install --prefix ~/.cache/firebase-tools --no-audit --no-fund firebase-tools@15.37.0
 
       - name: Configure Firebase credentials
         id: firebase
@@ -450,7 +483,7 @@ jobs:
           test -f "$ipa"
           release_notes="$(printf 'PR #%s: %s\nLatest commit: %s\nCommit: %s' \
             "$PR_NUMBER" "$PR_TITLE" "$COMMIT_MESSAGE" "$COMMIT_SHA")"
-          npx --yes firebase-tools@15.37.0 \
+          ~/.cache/firebase-tools/node_modules/.bin/firebase \
             appdistribution:distribute "$ipa" \
             --app "$MATRIX_FIREBASE_APP_ID" \
             --groups "$TESTER_GROUPS" \

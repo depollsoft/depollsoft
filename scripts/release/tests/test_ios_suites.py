@@ -30,7 +30,9 @@ class ParallelSuiteTests(unittest.TestCase):
                 self.assertEqual(entry['timeout'],
                                  max(case_timeout(suite) for suite in entry['suites'].split()))
         pitch = {entry['job']: entry['suites'].split() for entry in matrix(app='pitchperfect')['include']}
-        self.assertEqual(pitch, {'pitchperfect': ['pitchperfect', 'pitchperfectlib']})
+        self.assertEqual(pitch, {'pitchperfect': ['pitchperfect']})
+        self.assertEqual(SUITES['pitchperfect'][1], ['pitchperfectTests', 'pitchperfectlibTests'])
+        self.assertEqual(SUITES['tagmaster-ui'][0], 'tagmasterUITests')
         self.assertEqual(matrix(app=['pitchperfect']), matrix(app='pitchperfect'))
         self.assertEqual(matrix(app=['tagmaster', 'pitchperfect']), matrix())
         self.assertEqual(matrix(True, app=['tagmaster']), matrix(True, app='tagmaster'))
@@ -86,10 +88,11 @@ class ParallelSuiteTests(unittest.TestCase):
                 path.write_bytes(plistlib.dumps(data))
                 validate_products(selection, folder)
 
-    def write_result(self, folder, suite, classname=None, duration=1):
+    def write_result(self, folder, suite, classname=None, duration=1, passed_targets=None):
+        targets = list(SUITES[suite][1]) if passed_targets is None else list(passed_targets)
         (folder / f'{suite}-summary.json').write_text(json.dumps({
             'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,
-            'failedTests': 0, 'skippedTests': 0,
+            'failedTests': 0, 'skippedTests': 0, 'passedTargets': targets,
         }))
         (folder / f'{suite}-junit.xml').write_text(
             f'<testsuites><testsuite><testcase classname="{classname or suite}" '
@@ -100,13 +103,17 @@ class ParallelSuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             expected = matrix(app='pitchperfect')
-            self.write_result(folder, 'pitchperfect')
             _, errors = summarize(folder, expected)
             self.assertTrue(errors)
-            self.write_result(folder, 'pitchperfectlib')
+            # Missing pitchperfectlibTests must fail closed even when pitchperfectTests passed.
+            self.write_result(folder, 'pitchperfect', passed_targets=['pitchperfectTests'])
+            _, errors = summarize(folder, expected)
+            self.assertTrue(errors)
+            self.assertIn('pitchperfectlibTests', errors[0])
+            self.write_result(folder, 'pitchperfect')
             _, errors = summarize(folder, expected)
             self.assertFalse(errors)
-            self.write_result(folder, 'pitchperfectlib', duration=31)
+            self.write_result(folder, 'pitchperfect', duration=31)
             _, errors = summarize(folder, expected)
             self.assertTrue(errors)
 

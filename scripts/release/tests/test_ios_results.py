@@ -3,7 +3,14 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
-from ios_test_results import check_durations, junit, validate
+from ios_test_results import (
+    check_durations,
+    format_coverage_report,
+    junit,
+    passed_targets,
+    validate,
+    validate_targets,
+)
 
 
 class XcodeResultTests(unittest.TestCase):
@@ -52,3 +59,52 @@ class XcodeResultTests(unittest.TestCase):
             check_durations(junit('app', tree), 30)
         tree['testNodes'][0]['durationInSeconds'] = 2.5
         check_durations(junit('app', tree), 30)
+
+    def test_pitchperfect_requires_both_app_and_lib_test_targets(self):
+        app_only = {'testNodes': [{'nodeType': 'Test Plan', 'name': 'Test Scheme Action', 'children': [
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectTests.xctest', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testApp', 'result': 'Passed'},
+            ]},
+        ]}]}
+        self.assertEqual(passed_targets(app_only), ['Test Scheme Action', 'pitchperfectTests'])
+        with self.assertRaisesRegex(ValueError, 'pitchperfectlibTests'):
+            validate_targets('pitchperfect', app_only)
+
+        both = {'testNodes': [{'nodeType': 'Test Plan', 'name': 'Test Scheme Action', 'children': [
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectTests', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testApp', 'result': 'Passed'},
+            ]},
+            {'nodeType': 'Unit test bundle', 'name': 'pitchperfectlibTests.xctest', 'children': [
+                {'nodeType': 'Test Case', 'name': 'testLib', 'result': 'Passed'},
+            ]},
+        ]}]}
+        self.assertIn('pitchperfectlibTests', validate_targets('pitchperfect', both))
+
+    def test_format_coverage_report_renders_total_targets_and_files(self):
+        report = {
+            'lineCoverage': 0.5,
+            'coveredLines': 50,
+            'executableLines': 100,
+            'targets': [
+                {
+                    'name': 'tagmaster.app',
+                    'lineCoverage': 0.5,
+                    'coveredLines': 50,
+                    'executableLines': 100,
+                    'files': [
+                        {
+                            'name': 'TagListView.swift',
+                            'lineCoverage': 0.75,
+                            'coveredLines': 30,
+                            'executableLines': 40,
+                        },
+                    ],
+                },
+            ],
+        }
+        rendered = format_coverage_report(report)
+        self.assertIn('Total', rendered)
+        self.assertIn('50.00% (50/100)', rendered)
+        self.assertIn('tagmaster.app', rendered)
+        self.assertIn('  TagListView.swift', rendered)
+        self.assertIn('75.00% (30/40)', rendered)

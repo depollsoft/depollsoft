@@ -4,9 +4,6 @@ import depollsoft.lib.state.StateList;
 
 import org.junit.Before;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
 
 import java.util.List;
 
@@ -16,8 +13,6 @@ import static org.junit.Assert.*;
  * Integration tests for music theory concepts across multiple classes.
  * Tests the interaction between Note, Key, Accidental, KeyType, and PitchedSong.
  */
-@RunWith(RobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class MusicTheoryIntegrationTest {
 
     // Disable audio playback for testing

@@ -81,13 +81,23 @@ class IOSCaptureTests(unittest.TestCase):
     def test_all_appearances_reuse_one_build_with_fresh_app_data(self):
         for app in capture.APPS:
             with self.subTest(app=app):
-                calls, timings = self.exercise(app)
+                with patch.dict('os.environ', {'CI': ''}):
+                    calls, timings = self.exercise(app)
                 self.assertEqual(sum('build-for-testing' in c for c in calls), 1)
+                build_call = next(c for c in calls if 'build-for-testing' in c)
+                self.assertNotIn('-jobs', build_call)
+                self.assertIn('COMPILER_INDEX_STORE_ENABLE=NO', build_call)
+                self.assertEqual(build_call[build_call.index('-scheme') + 1], f'{app}UITests')
                 self.assertEqual(sum('test-without-building' in c for c in calls), 4)
                 self.assertFalse(any('erase' in c for c in calls))
                 self.assertEqual([t['stage'] for t in timings],
                                  ['build', 'iphone-light-0', 'iphone-dark-0', 'ipad-light-0', 'ipad-dark-0'])
                 self.assertTrue(all(t['success'] for t in timings))
+                with patch.dict('os.environ', {'CI': 'true'}):
+                    ci_calls, _ = self.exercise(app)
+                ci_build = next(c for c in ci_calls if 'build-for-testing' in c)
+                self.assertIn('-jobs', ci_build)
+                self.assertEqual(ci_build[ci_build.index('-jobs') + 1], '2')
 
     def test_retry_resets_own_device_without_rebuilding(self):
         calls, timings = self.exercise('pitchperfect', retry=True)

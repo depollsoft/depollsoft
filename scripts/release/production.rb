@@ -1,6 +1,7 @@
 # Shared Fastlane production lanes. The caller selects one app and one platform.
 require 'json'
 require 'fileutils'
+require 'shellwords'
 require 'tmpdir'
 require_relative 'play_diagnostics'
 
@@ -109,14 +110,32 @@ platform :ios do
               bundle_identifier: bundle, entitlements_file_path: entitlements,
             )
           end
-          ipa = build_app(
+          xcargs = [
+            "MARKETING_VERSION=#{version.fetch('version')}",
+            "CURRENT_PROJECT_VERSION=#{version.fetch('build')}",
+          ]
+          cas_path = ENV['XCODE_CAS_PATH'].to_s.strip
+          unless cas_path.empty?
+            xcargs.concat([
+              '-jobs 2',
+              'COMPILER_INDEX_STORE_ENABLE=NO',
+              'COMPILATION_CACHE_ENABLE_CACHING=YES',
+              "COMPILATION_CACHE_CAS_PATH=#{Shellwords.escape(cas_path)}",
+              'COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES',
+            ])
+          end
+          source_packages = ENV['XCODE_SOURCE_PACKAGES_PATH'].to_s.strip
+          source_packages = File.join(RELEASE_ROOT, 'build/release/SourcePackages') if source_packages.empty?
+          build_options = {
             workspace: File.join(RELEASE_ROOT, 'iOS/iOS.xcworkspace'), scheme: app,
             export_method: 'app-store', export_team_id: '43AWMS3YJX',
             export_options: {provisioningProfiles: profiles.slice(*identifiers), manageAppVersionAndBuildNumber: false},
-            xcargs: "MARKETING_VERSION=#{version.fetch('version')} CURRENT_PROJECT_VERSION=#{version.fetch('build')}",
-            cloned_source_packages_path: File.join(RELEASE_ROOT, 'build/release/SourcePackages'),
+            xcargs: xcargs.join(' '),
+            cloned_source_packages_path: source_packages,
             output_directory: File.join(RELEASE_ROOT, 'build/release/binaries', app), clean: true,
-          )
+          }
+          build_options[:skip_package_dependencies_resolution] = true if ENV['XCODE_SKIP_PACKAGE_RESOLUTION'] == 'true'
+          ipa = build_app(**build_options)
         end
       ensure
         File.binwrite(File.join(project, 'project.pbxproj'), original)
@@ -183,11 +202,19 @@ platform :android do
       %w[ANDROID_UPLOAD_KEYSTORE_PATH ANDROID_UPLOAD_KEYSTORE_PASSWORD ANDROID_UPLOAD_KEY_ALIAS ANDROID_UPLOAD_KEY_PASSWORD].each do |name|
         UI.user_error!("Missing #{name}") if ENV[name].to_s.empty?
       end
-      gradle(task: ":#{target[:module]}:bundleRelease", project_dir: '.', properties: {
-        'DEPOLLSOFT_RELEASE_APP' => target[:module],
-        'DEPOLLSOFT_RELEASE_VERSION' => version.fetch('version'),
-        'DEPOLLSOFT_RELEASE_BUILD' => target[:build],
-      })
+      ci = ENV['CI'] == 'true'
+      gradle_options = {
+        task: ":#{target[:module]}:bundleRelease",
+        flags: ci ? '--no-daemon --build-cache --max-workers=2' : '--build-cache',
+        project_dir: '.',
+        properties: {
+          'DEPOLLSOFT_RELEASE_APP' => target[:module],
+          'DEPOLLSOFT_RELEASE_VERSION' => version.fetch('version'),
+          'DEPOLLSOFT_RELEASE_BUILD' => target[:build],
+        },
+      }
+      gradle_options[:system_properties] = {'org.gradle.jvmargs' => '-Xmx2g -XX:MaxMetaspaceSize=512m'} if ci
+      gradle(**gradle_options)
       with_play_submission_diagnostics(File.join(RELEASE_ROOT, 'build/release/play-upload-error.json')) do
         upload_to_play_store(
           package_name: package, json_key: key, track: target[:track], release_status: 'completed',

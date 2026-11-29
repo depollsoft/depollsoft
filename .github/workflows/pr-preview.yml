@@ -61,6 +61,7 @@ jobs:
       android-pitchperfect: ${{ steps.changes.outputs.android-pitchperfect }}
       android-tagmaster: ${{ steps.changes.outputs.android-tagmaster }}
       ios-any: ${{ steps.changes.outputs.ios-any }}
+      ios-apps: ${{ steps.changes.outputs.ios }}
       ios-pitchperfect: ${{ steps.changes.outputs.ios-pitchperfect }}
       ios-tagmaster: ${{ steps.changes.outputs.ios-tagmaster }}
     steps:
@@ -233,6 +234,11 @@ jobs:
       - name: Verify Android SDK
         run: python3 scripts/ci/android_sdk.py --require
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+
       # Only the modules of the apps this PR changes; shared code builds all.
       # PitchPerfectLicense has no private flavour and is never previewed.
       - name: Build private preview APKs
@@ -249,7 +255,7 @@ jobs:
           ./gradlew "${tasks[@]}" \
             -PDEPOLLSOFT_PRIVATE_DEBUG_SIGNING=true \
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m" \
-            --max-workers=2 \
+            --parallel --max-workers=2 --build-cache \
             "-PDEPOLLSOFT_PRIVATE_BUILD_NUMBER=$BUILD_NUMBER" \
             "-PDEPOLLSOFT_PRIVATE_PR_NUMBER=$PR_NUMBER" \
             --stacktrace --console=plain --no-daemon
@@ -277,19 +283,24 @@ jobs:
           if-no-files-found: error
 
   build-ios:
-    name: Build iOS Preview
+    name: Build iOS Preview (${{ matrix.app }})
     # Pinned to the same image and Xcode as ios.yml/ios-app-tests.yml and
     # release-assets.yml: a floating macos-latest silently changes the Xcode
     # version, and a matching Xcode lets this job share the SPM cache below
     # with iOS CI instead of keeping a second copy. Xcode 27.1 carries the
     # iOS 27.1 SDK the apps need for iPhone Duo layouts.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 45
     needs: compute-version
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       needs.compute-version.outputs.ios-any == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.compute-version.outputs.ios-apps) }}
     env:
+      IOS_APP: ${{ matrix.app }}
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
@@ -322,10 +333,22 @@ jobs:
           bundler-cache: true
           working-directory: iOS
 
-      # Same key prefix as ios-app-tests.yml: one shared SPM cache instead of
-      # two, and restore-keys so a Package.resolved bump no longer forces a
-      # fully cold 4 minute resolve.
+      # Same key as ios-app-tests.yml: restore the resolved checkout first so a
+      # warm hit skips both the 1.3 GB SPM download cache and -resolvePackageDependencies.
+      - name: Cache resolved SPM checkout
+        id: spm_checkout
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: >-
+            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-${{
+              hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
+            }}
+
+      # Only needed on a resolved-checkout miss; shared with ios-app-tests.yml.
       - name: Cache SPM dependencies
+        if: steps.spm_checkout.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/Library/Caches/org.swift.swiftpm
@@ -337,39 +360,27 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-
 
-      # Same key as ios-app-tests.yml: the resolved checkout with its binary
-      # xcframeworks, so a warm run skips the 2-6 minute re-extraction. The
-      # artifact check below still forces a clean resolve if anything is
-      # missing.
-      - name: Cache resolved SPM checkout
+      # Xcode 27 native LLVM CAS compilation cache for Release device archives.
+      # Separate from ios-app-tests.yml (debug-sim) so Release -O WMO objects
+      # never collide with Debug simulator objects; keyed strictly on Xcode +
+      # app + Package.resolved so warm hits are immutable.
+      - name: Cache Xcode compilation cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: iOS/SourcePackages
+          path: iOS/.xcode-cas
           key: >-
-            spm-checkout-${{ runner.os }}-${{ runner.arch }}-xcode${{
-              steps.xcode.outputs.version }}-${{
+            xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{
+              steps.xcode.outputs.version }}-release-ios-${{ matrix.app }}-${{
               hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved')
             }}
 
       - name: Resolve SPM dependencies
         working-directory: iOS
+        env:
+          SPM_CHECKOUT_HIT: ${{ steps.spm_checkout.outputs.cache-hit }}
         run: |
-          # SourcePackages/workspace-state.json embeds absolute paths, so a
-          # checkout restored from a runner with a different work root is
-          # unusable. Hosted runners share one root, but verify rather than
-          # assume.
-          if [ -f SourcePackages/workspace-state.json ] \
-            && ! grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
-            echo "Restored SourcePackages was resolved under another work root; resolving cleanly."
-            rm -rf SourcePackages
-          fi
-          for attempt in 1 2; do
-            echo "Resolving SPM dependencies (attempt $attempt/2)"
-            xcodebuild -resolvePackageDependencies \
-              -workspace iOS.xcworkspace \
-              -scheme pitchperfect \
-              -clonedSourcePackagesDirPath SourcePackages
-            missing=0
+          check_artifacts() {
+            local missing=0
             for artifact in \
               facebook-ios-sdk/FBSDKCoreKit/FBSDKCoreKit.xcframework \
               facebook-ios-sdk/FBSDKCoreKit_Basics/FBSDKCoreKit_Basics.xcframework \
@@ -387,7 +398,31 @@ jobs:
                 missing=1
               fi
             done
-            if [ "$missing" -eq 0 ]; then
+            return "$missing"
+          }
+
+          # SourcePackages/workspace-state.json embeds absolute paths, so a
+          # checkout restored from a runner with a different work root is
+          # unusable. Hosted runners share one root, but verify rather than
+          # assume.
+          if [ -f SourcePackages/workspace-state.json ] \
+            && ! grep -q "\"$PWD/SourcePackages/" SourcePackages/workspace-state.json; then
+            echo "Restored SourcePackages was resolved under another work root; resolving cleanly."
+            rm -rf SourcePackages
+          elif [ "$SPM_CHECKOUT_HIT" = true ] \
+            && [ -f SourcePackages/workspace-state.json ] \
+            && check_artifacts; then
+            echo "Verified exact SPM checkout cache hit; skipping -resolvePackageDependencies."
+            exit 0
+          fi
+
+          for attempt in 1 2; do
+            echo "Resolving SPM dependencies (attempt $attempt/2)"
+            xcodebuild -resolvePackageDependencies \
+              -workspace iOS.xcworkspace \
+              -scheme "$IOS_APP" \
+              -clonedSourcePackagesDirPath SourcePackages
+            if check_artifacts; then
               exit 0
             fi
             echo "SPM binary artifacts are incomplete; resolving cleanly."
@@ -396,14 +431,12 @@ jobs:
           echo "SPM binary artifacts are still missing after a clean resolve." >&2
           exit 1
 
-      - name: Build unsigned private archives
+      - name: Build unsigned private archive
         working-directory: iOS
         env:
           PRIVATE_BUILD_NUMBER: >-
             ${{ needs.compute-version.outputs.build-number }}
           PRIVATE_PR_NUMBER: ${{ github.event.pull_request.number }}
-          IOS_PITCHPERFECT: ${{ needs.compute-version.outputs.ios-pitchperfect }}
-          IOS_TAGMASTER: ${{ needs.compute-version.outputs.ios-tagmaster }}
         run: |
           set -euo pipefail
           artifact_dir="$GITHUB_WORKSPACE/preview-artifacts/ios"
@@ -504,12 +537,6 @@ jobs:
               path.write_bytes(plistlib.dumps(data))
           PY
 
-          # Several runners share one macOS host and, by default, one
-          # ~/Library/Developer/Xcode/DerivedData. Concurrent archives then race
-          # on the explicit-module cache and fail in PrecompileModule with no
-          # diagnostic. Build in a per-run DerivedData instead, keep the raw
-          # xcodebuild log (xcpretty hides the real error), and retry once from
-          # a clean cache for anything transient.
           derived_data="$RUNNER_TEMP/DerivedData"
           archive_app() {
             scheme="$1"
@@ -520,17 +547,22 @@ jobs:
               echo "Archiving $scheme (attempt $attempt/2)"
               rm -rf "$archive"
               if xcodebuild archive \
+                -quiet \
                 -jobs 2 \
                 -workspace iOS.xcworkspace \
                 -clonedSourcePackagesDirPath SourcePackages \
+                -disableAutomaticPackageResolution -skipPackagePluginValidation \
                 -derivedDataPath "$derived_data" \
                 -scheme "$scheme" \
                 -configuration Release \
                 -destination 'generic/platform=iOS' \
                 -archivePath "$archive" \
-                CODE_SIGNING_ALLOWED=NO 2>&1 |
-                  tee "$raw_log" |
-                  bundle exec xcpretty --color; then
+                CODE_SIGNING_ALLOWED=NO \
+                COMPILER_INDEX_STORE_ENABLE=NO \
+                COMPILATION_CACHE_ENABLE_CACHING=YES \
+                COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+                COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES 2>&1 |
+                  tee "$raw_log"; then
                 break
               fi
               echo "::group::xcodebuild diagnostics ($scheme, attempt $attempt)"
@@ -540,30 +572,33 @@ jobs:
                 echo "Archiving $scheme failed twice." >&2
                 exit 65
               fi
-              echo "Archiving $scheme failed; retrying from a clean DerivedData."
-              rm -rf "$derived_data"
+              echo "Archiving $scheme failed; retrying from a clean DerivedData and CAS."
+              rm -rf "$derived_data" "$PWD/.xcode-cas"
             done
+            du -sh "$PWD/.xcode-cas" 2>/dev/null || true
             ditto -c -k --sequesterRsrc --keepParent \
               "$archive" "$artifact_dir/$2.xcarchive.zip"
             rm -rf "$archive"
           }
 
-          # Only the apps this PR changes; shared code archives both.
-          if [ "$IOS_PITCHPERFECT" = true ]; then
+          if [ "$IOS_APP" = pitchperfect ]; then
             archive_app pitchperfect PitchPerfect-private
-          fi
-          if [ "$IOS_TAGMASTER" = true ]; then
+          elif [ "$IOS_APP" = tagmaster ]; then
             archive_app tagmaster TagMaster-private
+          else
+            echo "Unsupported iOS app: $IOS_APP" >&2
+            exit 1
           fi
 
-      - name: Upload unsigned iOS archives
+      - name: Upload unsigned iOS archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: >-
             ${{ format(
-              'ios-preview-{0}-{1}',
+              'ios-preview-{0}-{1}-{2}',
               github.event.pull_request.number,
-              needs.compute-version.outputs.build-number
+              needs.compute-version.outputs.build-number,
+              matrix.app
             ) }}
           path: preview-artifacts/ios/*.xcarchive.zip
           if-no-files-found: error

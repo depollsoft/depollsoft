@@ -8,11 +8,48 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+REQUIRED_TARGETS = {
+    'pitchperfect': ('pitchperfectTests', 'pitchperfectlibTests'),
+    'tagmaster': ('tagmasterTests',),
+    'pitchperfect-ui': ('pitchperfectUITests',),
+    'tagmaster-ui': ('tagmasterUITests',),
+}
+
+
 def validate(summary):
     if (summary.get('result') != 'Passed' or summary.get('totalTestCount', 0) <= 0
             or summary.get('passedTests', 0) <= 0 or summary.get('failedTests', 0) != 0
             or summary.get('testFailures')):
         raise ValueError('Tests failed, were skipped, or did not run successfully')
+
+
+def passed_targets(tree):
+    """Return every ancestor bundle/target name that had at least one passed Test Case."""
+    targets = set()
+
+    def visit(node, ancestors):
+        name = node.get('name', '')
+        if node.get('nodeType') == 'Test Case':
+            if node.get('result') == 'Passed':
+                targets.update(ancestors)
+            return
+        normalized = name[:-7] if name.endswith('.xctest') else name
+        next_ancestors = (*ancestors, normalized) if normalized else ancestors
+        for child in node.get('children', []):
+            visit(child, next_ancestors)
+
+    for node in tree.get('testNodes', []):
+        visit(node, ())
+    return sorted(targets)
+
+
+def validate_targets(scheme, tree, required=None):
+    expected = tuple(REQUIRED_TARGETS.get(scheme, ()) if required is None else required)
+    found = set(passed_targets(tree))
+    missing = [target for target in expected if target not in found]
+    if missing:
+        raise ValueError('Missing passing test target(s): ' + ', '.join(missing))
+    return sorted(found)
 
 
 def junit(scheme, tree):
@@ -56,6 +93,37 @@ def check_durations(report, limit):
         raise ValueError(f'Tests exceeded the {limit:g}s budget: {names}')
 
 
+def format_coverage_report(report):
+    """Render a readable target/file table from `xccov view --report --json` output."""
+    targets = report.get('targets', [])
+    name_width = max(
+        [len('Name'), len('Total')]
+        + [len(str(target.get('name', ''))) for target in targets]
+        + [len(f"  {entry.get('name', '')}") for target in targets for entry in target.get('files', [])],
+    )
+    total_cov = float(report.get('lineCoverage', 0.0)) * 100.0
+    total_covered = int(report.get('coveredLines', 0))
+    total_exec = int(report.get('executableLines', 0))
+    rows = [
+        f'{"Name":<{name_width}}  Coverage',
+        f'{"-" * name_width}  --------',
+        f'{"Total":<{name_width}}  {total_cov:6.2f}% ({total_covered}/{total_exec})',
+    ]
+    for target in targets:
+        t_name = str(target.get('name', ''))
+        t_cov = float(target.get('lineCoverage', 0.0)) * 100.0
+        t_covered = int(target.get('coveredLines', 0))
+        t_exec = int(target.get('executableLines', 0))
+        rows.append(f'{t_name:<{name_width}}  {t_cov:6.2f}% ({t_covered}/{t_exec})')
+        for entry in target.get('files', []):
+            f_name = f"  {entry.get('name', '')}"
+            f_cov = float(entry.get('lineCoverage', 0.0)) * 100.0
+            f_covered = int(entry.get('coveredLines', 0))
+            f_exec = int(entry.get('executableLines', 0))
+            rows.append(f'{f_name:<{name_width}}  {f_cov:6.2f}% ({f_covered}/{f_exec})')
+    return '\n'.join(rows) + '\n'
+
+
 def main(schemes):
     failed = False
     for scheme in schemes:
@@ -65,14 +133,16 @@ def main(schemes):
                 '--path', f'{scheme}-results.xcresult', '--compact',
             ], text=True, timeout=60)
             summary = json.loads(raw)
-            Path(f'{scheme}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
             tree = json.loads(subprocess.check_output([
                 os.environ.get('XCRUN', 'xcrun'), 'xcresulttool', 'get', 'test-results', 'tests',
                 '--path', f'{scheme}-results.xcresult', '--compact',
             ], text=True, timeout=60))
             report = junit(scheme, tree)
             report.write(f'{scheme}-junit.xml', encoding='utf-8', xml_declaration=True)
+            summary['passedTargets'] = passed_targets(tree)
+            Path(f'{scheme}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
             validate(summary)
+            validate_targets(scheme, tree)
             if os.environ.get('IOS_MAX_TEST_SECONDS'):
                 check_durations(report, float(os.environ['IOS_MAX_TEST_SECONDS']))
             print(f'{scheme}: {summary["passedTests"]} passed, {summary.get("skippedTests", 0)} skipped')
@@ -85,4 +155,10 @@ def main(schemes):
 if __name__ == '__main__':
     if len(sys.argv) < 2:
         raise SystemExit('Provide at least one test scheme')
+    if sys.argv[1] == '--format-coverage':
+        if len(sys.argv) != 4:
+            raise SystemExit('Usage: ios_test_results.py --format-coverage <json> <txt>')
+        data = json.loads(Path(sys.argv[2]).read_text())
+        Path(sys.argv[3]).write_text(format_coverage_report(data))
+        raise SystemExit(0)
     raise SystemExit(main(sys.argv[1:]))

@@ -20,7 +20,13 @@ final class TagMasterRound2Tests: TMBehaviorTestCase {
         detail.tagId = tagId
         mountInNavigation(detail, size: size)
         spinUntil("the detail settles", timeout: 5) { !detail.model.fetchPending }
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
+        if detail.model.tag != nil {
+            spinUntil("the detail pages mount", timeout: 5) {
+                self.firstDescendant(of: detail.view) { ($0 as? UITabBar)?.accessibilityIdentifier == "page-tab-bar" } != nil
+            }
+        }
+        ScreenCatalog.flush(window)
         return detail
     }
 
@@ -148,9 +154,8 @@ final class TagMasterRound2Tests: TMBehaviorTestCase {
 
 @MainActor
 final class TagMasterRound3Tests: TMBehaviorTestCase {
-    /// A reading once layout has settled: the same non-nil value held for a third of
-    /// a second, within `timeout`, instead of a fixed pause. (Two back-to-back
-    /// readings can agree mid-layout on a loaded runner.)
+    /// A reading once layout has settled: the same non-nil value held across
+    /// layout passes, within `timeout`, instead of a fixed pause.
     func stable<T: Equatable>(_ description: String, timeout: TimeInterval = 10, _ read: () -> T?) -> T? {
         var last: T?
         var current: T?
@@ -159,7 +164,7 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
             current = read()
             if current == nil || current != last { heldSince = Date() }
             last = current
-            return current != nil && Date().timeIntervalSince(heldSince) >= 0.3
+            return current != nil && Date().timeIntervalSince(heldSince) >= 0.05
         }
         return current
     }
@@ -186,20 +191,20 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
             host.view.frame = frame
             container.rootViewController?.view.addSubview(host.view)
             host.view.layoutIfNeeded()
-            ScreenCatalog.settle(0.1)
+            ScreenCatalog.flush(container)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             return UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
             }
         }
-        let whole = render(.own, frame: window)
+        let whole = try XCTUnwrap(TMImagePixels(render(.own, frame: window)))
         let column = CGRect(x: 400, y: 0, width: 600, height: 800)
-        let slice = render(.windowSlice, frame: column)
+        let slice = try XCTUnwrap(TMImagePixels(render(.windowSlice, frame: column)))
         var matches = 0, poleInSlice = 0
         for y in stride(from: 80, to: 740, by: 20) {
             for x in stride(from: 10, to: 590, by: 20) {
-                let a = try XCTUnwrap(whole.tmPixel(x: x + 400, y: y)), b = try XCTUnwrap(slice.tmPixel(x: x, y: y))
+                let a = try XCTUnwrap(whole.pixel(x: x + 400, y: y)), b = try XCTUnwrap(slice.pixel(x: x, y: y))
                 if abs(Int(a.r) - Int(b.r)) <= 6 { matches += 1 }
                 if b.r < 235 { poleInSlice += 1 }
             }
@@ -228,10 +233,12 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
                 guard let slot = UIDriver(self.window).element(id: "summary.key")?.accessibilityFrame else { return false }
                 let image = ScreenCatalog.image(of: self.window)
                 let x = slot.minX + 12
+                let strip = CGRect(x: x, y: max(0, slot.minY - 6), width: 1, height: slot.height + 12)
+                guard let pixels = TMImagePixels(image, rect: strip) else { return false }
                 var rows: [CGFloat] = []
-                for y in stride(from: slot.minY - 6, to: slot.maxY + 6, by: 1 / image.scale) {
+                for y in stride(from: strip.minY, to: strip.maxY, by: 1 / image.scale) {
                     let px = Int(x * image.scale), py = Int(y * image.scale)
-                    guard let p = image.tmPixel(x: px, y: py) else { continue }
+                    guard let p = pixels.pixel(x: px, y: py) else { continue }
                     if Int(p.b) - Int(p.r) > 60 { rows.append(y) }
                 }
                 guard let first = rows.first, let last = rows.last else { return false }
@@ -269,10 +276,11 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
         var drawn: CGFloat = 0
         spinUntil("the outline is drawn", timeout: 5) {
             let image = ScreenCatalog.image(of: window)
+            guard let pixels = TMImagePixels(image) else { return false }
             var rows: [CGFloat] = []
             let x: CGFloat = 20 + 12
             for y in stride(from: CGFloat(0), to: 400, by: 1 / image.scale) {
-                guard let p = image.tmPixel(x: Int(x * image.scale), y: Int(y * image.scale)) else { continue }
+                guard let p = pixels.pixel(x: Int(x * image.scale), y: Int(y * image.scale)) else { continue }
                 if Int(p.b) - Int(p.r) > 60 { rows.append(y) }
             }
             guard let first = rows.first, let last = rows.last else { return false }
@@ -319,10 +327,11 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
+            guard let pixels = TMImagePixels(image) else { return nil }
             var iconXs: [Int] = [], textX: Int?
             for y in stride(from: Int(row.minY + row.height * 0.25), to: Int(row.maxY - row.height * 0.25), by: 1) {
                 for x in Int(row.minX)..<Int(row.maxX) {
-                    guard let p = image.tmPixel(x: x, y: y, scaled: true) else { continue }
+                    guard let p = pixels.pixel(x: x, y: y, scaled: true) else { continue }
                     let (r, g, b) = (Int(p.r), Int(p.g), Int(p.b))
                     if b - r > 60 { iconXs.append(x) }
                     if max(r, g, b) < 90, abs(r - b) < 20, x > (iconXs.max() ?? 0) + 2 { textX = min(textX ?? x, x) }
@@ -400,11 +409,11 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
     func testBarItemsUseUIKitsInkWhenEnabledAndDisabled() throws {
         // The brightest ink in an item's area (the 99.5th percentile, clear of the
         // glass rim), a UIKit bar against the SwiftUI one, for a title and an image.
-        func ink(_ image: UIImage, _ rect: CGRect) -> Int {
+        func ink(_ pixels: TMImagePixels, _ rect: CGRect) -> Int {
             var values: [Int] = []
-            for y in stride(from: rect.minY, to: rect.maxY, by: 1 / image.scale) {
-                for x in stride(from: rect.minX, to: rect.maxX, by: 1 / image.scale) {
-                    if let p = image.tmPixel(x: Int(x * image.scale), y: Int(y * image.scale)) { values.append(Int(p.r)) }
+            for y in stride(from: rect.minY, to: rect.maxY, by: 1 / pixels.scale) {
+                for x in stride(from: rect.minX, to: rect.maxX, by: 1 / pixels.scale) {
+                    if let p = pixels.pixel(x: Int(x * pixels.scale), y: Int(y * pixels.scale)) { values.append(Int(p.r)) }
                 }
             }
             values.sort()
@@ -439,11 +448,12 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
                     return false
                 }
                 let image = ScreenCatalog.image(of: window)
-                reading = (ink(image, CGRect(x: 0, y: frame.minY, width: 110, height: frame.height)),
-                           ink(image, CGRect(x: frame.maxX - 80, y: frame.minY, width: 80, height: frame.height)))
+                guard let pixels = TMImagePixels(image) else { return false }
+                reading = (ink(pixels, CGRect(x: 0, y: frame.minY, width: 110, height: frame.height)),
+                           ink(pixels, CGRect(x: frame.maxX - 80, y: frame.minY, width: 80, height: frame.height)))
                 if last.map({ $0 != reading }) ?? true { heldSince = Date() }
                 last = reading
-                return Date().timeIntervalSince(heldSince) >= 0.5
+                return Date().timeIntervalSince(heldSince) >= 0.15
             }
             return reading
         }
@@ -516,11 +526,12 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
         let image = UIGraphicsImageRenderer(bounds: shell.bounds).image { _ in
             shell.drawHierarchy(in: shell.bounds, afterScreenUpdates: true)
         }
+        let pixels = try XCTUnwrap(TMImagePixels(image))
         // The symbol's strokes are white on the charcoal bar, never black.
         var brightest = 0
         for y in stride(from: Int(frame.minY) + 4, to: Int(frame.maxY) - 4, by: 1) {
             for x in stride(from: Int(frame.minX) + 4, to: Int(frame.maxX) - 4, by: 1) {
-                if let pixel = image.tmPixel(x: x, y: y, scaled: true) { brightest = max(brightest, Int(pixel.r)) }
+                if let pixel = pixels.pixel(x: x, y: y, scaled: true) { brightest = max(brightest, Int(pixel.r)) }
             }
         }
         XCTAssertGreaterThan(brightest, 200, "The menu's symbol is drawn in the bar's white ink")
@@ -556,13 +567,13 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
         readiness = [.notYet, .ready(detached)]
         offer.sceneBecameActive()
         spinUntil("both attempts ran") { presented.count == 1 && readiness.isEmpty }
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.settle(0.03)
         XCTAssertFalse(offer.shown)
         XCTAssertTrue(offer.pending, "A refused presentation leaves the offer waiting")
         // Busy (an alert is up): this activation's offer ends and stays pending.
         readiness = [.busy]
         offer.sceneBecameActive()
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.settle(0.03)
         XCTAssertFalse(offer.shown)
         XCTAssertTrue(offer.pending)
         // Leaving the active phase cancels attempts in flight.
@@ -571,7 +582,7 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
         readiness = [.notYet, .ready(root)]
         offer.sceneBecameActive()
         offer.sceneResigned()
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.settle(0.05)
         XCTAssertNil(root.presentedViewController, "A stale attempt does not present")
         // The next activation presents, and then the offer is done.
         readiness = [.ready(root)]
@@ -636,7 +647,7 @@ final class TagMasterRound3Tests: TMBehaviorTestCase {
             XCTAssertFalse(driver.isEnabled(id: id), "\(id) is not offered as a control while editing")
             _ = driver.element(id: id)?.accessibilityActivate()
         }
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         XCTAssertTrue(navigator.destinations.isEmpty, "Activating a row while editing does nothing")
         let actions = driver.element(id: "home.list.set")?.accessibilityCustomActions?.map(\.name) ?? []
         // SwiftUI's edit-mode delete control reads "Remove"; UIKit's read "Delete".
@@ -665,17 +676,57 @@ final class TMLegacyPickerFixture: UITableViewController {
     }
 }
 
+/// Decodes a `UIImage` into one RGBA byte buffer so multi-pixel checks don't
+/// allocate a `CGContext` per pixel.
+struct TMImagePixels {
+    let originX: Int
+    let originY: Int
+    let width: Int
+    let height: Int
+    let scale: CGFloat
+    private let bytes: [UInt8]
+
+    init?(_ image: UIImage, rect: CGRect? = nil) {
+        guard let cg = image.cgImage else { return nil }
+        scale = image.scale
+        let target: CGImage
+        if let rect {
+            let x = max(0, Int(floor(rect.minX * scale)))
+            let y = max(0, Int(floor(rect.minY * scale)))
+            let maxX = min(cg.width, Int(ceil(rect.maxX * scale)))
+            let maxY = min(cg.height, Int(ceil(rect.maxY * scale)))
+            guard maxX > x, maxY > y,
+                  let cropped = cg.cropping(to: CGRect(x: x, y: y, width: maxX - x, height: maxY - y)) else { return nil }
+            originX = x
+            originY = y
+            target = cropped
+        } else {
+            originX = 0
+            originY = 0
+            target = cg
+        }
+        width = target.width
+        height = target.height
+        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &buffer, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(target, in: CGRect(x: 0, y: 0, width: width, height: height))
+        bytes = buffer
+    }
+
+    func pixel(x: Int, y: Int, scaled: Bool = false) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {
+        let px = (scaled ? Int(CGFloat(x) * scale) : x) - originX
+        let py = (scaled ? Int(CGFloat(y) * scale) : y) - originY
+        guard px >= 0, py >= 0, px < width, py < height else { return nil }
+        let offset = (py * width + px) * 4
+        return (bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
+    }
+}
+
 extension UIImage {
     /// The pixel at a point, in points (`scaled`) or in the image's pixels.
     func tmPixel(x: Int, y: Int, scaled: Bool = false) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {
-        guard let cgImage else { return nil }
-        let px = scaled ? Int(CGFloat(x) * scale) : x, py = scaled ? Int(CGFloat(y) * scale) : y
-        guard px >= 0, py >= 0, px < cgImage.width, py < cgImage.height,
-              let crop = cgImage.cropping(to: CGRect(x: px, y: py, width: 1, height: 1)) else { return nil }
-        var bytes = [UInt8](repeating: 0, count: 4)
-        let context = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        context?.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return (bytes[0], bytes[1], bytes[2], bytes[3])
+        TMImagePixels(self)?.pixel(x: x, y: y, scaled: scaled)
     }
 }

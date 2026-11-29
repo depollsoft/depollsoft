@@ -158,7 +158,7 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
             XCTAssertEqual(Set(alert.actions.compactMap(\.title)), Set(titles))
             XCTAssertEqual(alert.actions.first { $0.title == "Cancel" }?.style, .cancel)
             alert.dismiss(animated: false)
-            ScreenCatalog.settle(0.1)
+            spinUntil("alert dismissed") { host.presentedViewController == nil }
         }
         XCTAssertEqual(retried, 0, "Showing the alert retries nothing")
     }
@@ -202,7 +202,7 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
         let driver = mountScreen(screen)
         spinUntil("rows appear") { driver.elements(labelPrefix: "Fixture 2.").count == 1 }
         driver.elements(labelPrefix: "Fixture 2.").first?.accessibilityActivate()
-        ScreenCatalog.settle(0.05)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(navigator.shownTags, [3002])
     }
 
@@ -296,13 +296,13 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
         let (controller, model, _) = browse()
         spinUntil("Latest loads") { !model.pages[0].tags.isEmpty }
         model.selectedIndex = 3
-        ScreenCatalog.settle(0.3)
+        spinUntil("Classic tab selected") { self.tabBar(in: controller.view)?.selectedItem?.title == "Classic" }
         XCTAssertEqual(tabBar(in: controller.view)?.selectedItem?.title, "Classic")
         spinUntil("Classic loads") { !model.pages[3].tags.isEmpty }
         XCTAssertEqual(fixtures.queries.last?.query.sortBy.rawValue, DPTagSortClassic.rawValue)
         for size in [TMBehaviorTestCase.landscape, TMBehaviorTestCase.portrait] {
             resize(to: size)
-            ScreenCatalog.settle(0.2)
+            ScreenCatalog.flush(window)
             XCTAssertEqual(tabBar(in: controller.view)?.selectedItem?.title, "Classic",
                            "The open page survives the size change")
         }
@@ -315,7 +315,9 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
         _ = driver
         for (index, title) in Self.browseTabs.enumerated().reversed() {
             tapTab(title, in: controller.view)
-            ScreenCatalog.settle(0.2)
+            spinUntil("tab \(title) selected") {
+                model.selectedIndex == index && self.tabBar(in: controller.view)?.selectedItem?.title == title
+            }
             XCTAssertEqual(model.selectedIndex, index)
             XCTAssertEqual(tabBar(in: controller.view)?.selectedItem?.title, title)
         }
@@ -354,7 +356,7 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
                 .frame(width: 320))
             host.overrideUserInterfaceStyle = .light
             mount(host, size: CGSize(width: 320, height: 200))
-            ScreenCatalog.settle(0.2)
+            ScreenCatalog.flush(window)
             guard let cg = ScreenCatalog.image(of: window).cgImage else { return 0 }
             // Redraw into plain 8-bit sRGB so every pixel reads the same way.
             let width = cg.width, height = cg.height
@@ -383,7 +385,7 @@ final class QueryBehaviorTests: TMBehaviorTestCase {
         let content = TMTagRowContent(tagId: 1809, tag: tag)
         mount(UIHostingController(rootView: TMTagRow(content: content).frame(width: 320)),
               size: CGSize(width: 320, height: 240))
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         let driver = UIDriver(window)
         let aka = try XCTUnwrap(driver.element(label: try XCTUnwrap(content.aka))).accessibilityFrame
         let facts = try XCTUnwrap(driver.element(label: content.details)).accessibilityFrame

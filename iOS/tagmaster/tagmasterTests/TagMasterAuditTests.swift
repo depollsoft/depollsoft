@@ -23,7 +23,13 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         detail.tagId = tagId
         mountInNavigation(detail, size: size)
         spinUntil("the detail settles", timeout: 5) { !detail.model.fetchPending }
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
+        if detail.model.tag != nil {
+            spinUntil("the detail pages mount", timeout: 5) {
+                self.firstDescendant(of: detail.view) { ($0 as? UITabBar)?.accessibilityIdentifier == "page-tab-bar" } != nil
+            }
+        }
+        ScreenCatalog.flush(window)
         return detail
     }
 
@@ -77,7 +83,7 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         XCTAssertEqual(ticks, 0, "No timer runs while nothing sounds or the page is hidden")
         idle.cancel()
         let active = TagSummaryPage.keyNoteTicks(active: true).sink { _ in ticks += 1 }
-        ScreenCatalog.settle(0.15)
+        spinUntil("keyNoteTicks fires") { ticks > 0 }
         XCTAssertGreaterThan(ticks, 0)
         active.cancel()
     }
@@ -96,7 +102,7 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         XCTAssertNotNil(sheet.popoverPresentationController?.sourceView, "It hangs from Rate, as the UIKit sheet did")
         sheet.dismiss(animated: false)
         detail.model.summary.ratingDialogPresented = false
-        ScreenCatalog.settle(0.3)
+        spinUntil("rating sheet dismisses") { self.topPresented() == nil }
     }
 
     func testAtAccessibilitySizesRateMovesUnderTheRatingOnANarrowPhone() throws {
@@ -108,7 +114,13 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         mount(navigation, size: CGSize(width: 320, height: 568))
         window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
         spinUntil("the detail settles", timeout: 5) { !detail.model.fetchPending }
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.flush(window)
+        spinUntil("rating and rate button lay out") {
+            let driver = UIDriver(self.window)
+            guard let value = driver.element(label: "Rating out of 5")?.accessibilityFrame,
+                  let rate = driver.element(id: "summary.rate")?.accessibilityFrame else { return false }
+            return rate.minY >= value.maxY - 0.5 && rate.maxX <= self.window.bounds.maxX + 0.5
+        }
         let driver = UIDriver(window)
         let value = try XCTUnwrap(driver.element(label: "Rating out of 5")).accessibilityFrame
         let rate = try XCTUnwrap(driver.element(id: "summary.rate")).accessibilityFrame
@@ -132,14 +144,14 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         detail.tagId = 1809
         mountInNavigation(detail)
         loader.finish(0, with: seedCachedTag(id: 1809))
-        ScreenCatalog.settle(0.4)
+        spinUntil("Refresh appears") { UIDriver(self.window).exists(label: "Refresh") }
         XCTAssertTrue(UIDriver(window).exists(label: "Refresh"))
         detail.model.refresh()
-        ScreenCatalog.settle(0.4)
+        spinUntil("refreshing pole appears") { UIDriver(self.window).exists(id: "tag.refreshing") }
         XCTAssertTrue(UIDriver(window).exists(id: "tag.refreshing"), "The pole stands where Refresh was")
         XCTAssertFalse(UIDriver(window).exists(label: "Refresh"))
         loader.finish(1, with: detail.model.tag)
-        ScreenCatalog.settle(0.4)
+        spinUntil("Refresh returns") { UIDriver(self.window).exists(label: "Refresh") }
         XCTAssertTrue(UIDriver(window).exists(label: "Refresh"))
         XCTAssertFalse(UIDriver(window).exists(id: "tag.refreshing"))
     }
@@ -182,13 +194,13 @@ final class TagDetailAuditTests: TMBehaviorTestCase {
         mountInNavigation(detail)
         spinUntil("the detail settles", timeout: 5) { detail.model.tag != nil }
         detail.model.selectedPage = .tracks
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.flush(window)
         let track = try XCTUnwrap(tag.tracks.first as? DPTrack)
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 2))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2205))
         buffer.frameLength = 2205
         detail.model.tracks.present(track, buffer: buffer)
-        ScreenCatalog.settle(0.5)
+        spinUntil("player controls mount") { UIDriver(self.window).exists(id: "tagmaster.trackPlayer.balance") }
         let driver = UIDriver(window)
         for id in ["tagmaster.trackPlayer.playPause", "tagmaster.trackPlayer.stop",
                    "tagmaster.trackPlayer.position", "tagmaster.trackPlayer.balance"] {
@@ -316,14 +328,15 @@ final class TMShellAuditTests: TMBehaviorTestCase {
         spinUntil("expanded") { router.expanded }
         router.showTag(1809, source: source)
         spinUntil("loaded", timeout: 5) { router.detail.tag != nil && router.detail.expanded }
-        ScreenCatalog.settle(0.4)
+        spinUntil("stepping command registered") { !self.steppingCommands(in: self.window).isEmpty }
         XCTAssertEqual(steppingCommands(in: window), [UIKeyCommand.inputDownArrow],
                        "Beside the list the detail offers ⌘↓ (nothing before the first tag)")
         let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sheet-\(UUID().uuidString).pdf")
         try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { $0.beginPage() }.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         router.detail.navigator.showSheetMusic(TMSheetMusicDocument(fileURL: file, title: "Lost", writtenKey: "Bb"))
-        ScreenCatalog.settle(0.8)
+        ScreenCatalog.flush(window)
+        settle()
         XCTAssertEqual(router.detailPath.count, 1, "The reader covers the detail")
         // SwiftUI keeps the covered detail's shortcuts on the scene's root, which is
         // always in the responder chain, as the UIKit delegate forwarded them.
@@ -344,13 +357,14 @@ final class TMShellAuditTests: TMBehaviorTestCase {
     func testHomesHandwrittenTitleStaysOnHome() throws {
         let router = TMRouter(catalog: TMCatalog { _, _, _ in nil })
         mountShell(router)
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.flush(window)
         router.show(.search)
-        ScreenCatalog.settle(0.8)
+        spinUntil("Search is on screen") { UIDriver(self.window).exists(label: "Search Options") }
         // Home re-renders while covered, as it does when a favourite changes.
         seedLists(favorite: [1809])
         NotificationCenter.default.post(name: .userDataChanged, object: nil)
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.flush(window)
+        settle()
         let bar = try XCTUnwrap(firstDescendant(of: window) { $0 is UINavigationBar } as? UINavigationBar)
         let font = bar.standardAppearance.titleTextAttributes[.font] as? UIFont
         XCTAssertFalse(font?.fontName.lowercased().contains("wickhop") ?? false,
@@ -425,7 +439,7 @@ final class TMListsAuditTests: TMBehaviorTestCase {
     func testTheSearchKeyStaysEnabledOnAnEmptyField() throws {
         let screen = TMScreens.search()
         mountScreen(screen)
-        ScreenCatalog.settle(0.4)
+        spinUntil("search field mounts") { self.firstDescendant(of: self.window) { $0 is UISearchTextField } != nil }
         let field = try XCTUnwrap(firstDescendant(of: window) { $0 is UISearchTextField } as? UISearchTextField)
         XCTAssertFalse(field.enablesReturnKeyAutomatically, "An empty search lists every tag, so Search is always available")
     }
@@ -434,10 +448,13 @@ final class TMListsAuditTests: TMBehaviorTestCase {
         let content = TMTagRowContent(tagId: 1809, tag: nil)
         let host = UIHostingController(rootView: TMTagRow(content: content).frame(width: 375))
         mount(host)
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(window)
         let small = host.view.sizeThatFits(CGSize(width: 375, height: CGFloat.greatestFiniteMagnitude)).height
         window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
+        spinUntil("row grows with text size") {
+            host.view.sizeThatFits(CGSize(width: 375, height: CGFloat.greatestFiniteMagnitude)).height > small * 1.5
+        }
         let large = host.view.sizeThatFits(CGSize(width: 375, height: CGFloat.greatestFiniteMagnitude)).height
         XCTAssertGreaterThan(large, small * 1.5, "The row grows with the text size without being rebuilt")
     }

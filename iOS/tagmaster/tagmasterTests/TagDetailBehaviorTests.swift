@@ -24,8 +24,20 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         let detail = TagDetailViewController()
         detail.tagId = tagId
         mountInNavigation(detail)
-        if wait { spinUntil("the detail settles", timeout: 5) { !detail.model.fetchPending } }
-        ScreenCatalog.settle(0.3)
+        if wait {
+            spinUntil("the detail settles", timeout: 5) { !detail.model.fetchPending }
+            ScreenCatalog.flush(window)
+            if detail.model.tag != nil {
+                spinUntil("the detail pages mount", timeout: 5) {
+                    self.firstDescendant(of: detail.view) { ($0 as? UITabBar)?.accessibilityIdentifier == "page-tab-bar" } != nil
+                }
+            } else {
+                spinUntil("the error state mounts", timeout: 5) {
+                    self.driver().exists(id: "tag.loadingStatus")
+                }
+            }
+        }
+        ScreenCatalog.flush(window)
         return detail
     }
 
@@ -33,7 +45,20 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
 
     private func select(_ page: TagDetailModel.Page, in detail: TagDetailViewController) {
         detail.model.selectedPage = page
-        ScreenCatalog.settle(0.4)
+        ScreenCatalog.flush(window)
+        let title: String
+        switch page {
+        case .summary: title = "Summary"
+        case .details: title = "Details"
+        case .tracks: title = "Tracks"
+        case .videos: title = "Videos"
+        }
+        spinUntil("page \(title) is selected", timeout: 5) {
+            (self.firstDescendant(of: detail.view) {
+                ($0 as? UITabBar)?.accessibilityIdentifier == "page-tab-bar"
+            } as? UITabBar)?.selectedItem?.title == title
+        }
+        ScreenCatalog.flush(window)
     }
 
     // MARK: - Reaching the detail
@@ -86,12 +111,13 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         let detail = mountDetail()
         let navigation = try XCTUnwrap(detail.navigationController)
         detail.model.showActions()
-        ScreenCatalog.settle(0.5)
+        spinUntil("actions sheet appears") { detail.presentedViewController != nil }
         detail.model.actionsPresented = false
+        spinUntil("actions sheet dismisses") { detail.presentedViewController == nil }
         detail.model.showListPicker(from: .actions)
-        ScreenCatalog.settle(0.5)
+        spinUntil("picker appears") { detail.presentedViewController != nil }
         detail.model.pickerSource = nil
-        ScreenCatalog.settle(0.5)
+        spinUntil("picker dismisses") { detail.presentedViewController == nil }
         XCTAssertEqual(navigation.viewControllers.count, 1)
         XCTAssertTrue(navigation.viewControllers.first === detail)
         XCTAssertTrue(navigation.topViewController === detail)
@@ -137,7 +163,7 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         router.showTag(1809, source: source)
         let model = router.detail
         spinUntil("the detail settles", timeout: 5) { !model.fetchPending && model.expanded && model.tag != nil }
-        ScreenCatalog.settle(0.3)
+        ScreenCatalog.flush(window)
 
         let driver = driver()
         for label in ["Previous tag", "Next tag", "Add Favorite", "Mark as Teachable", "Add to list", "Refresh", "Share"] {
@@ -159,16 +185,16 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
 
         // Changes made anywhere else show up in the bar too.
         TMTagLists.remove(1809, from: TMTagLists.favoriteKey)
-        ScreenCatalog.settle(0.2)
+        driver.wait { driver.exists(label: "Add Favorite") }
         XCTAssertTrue(driver.exists(label: "Add Favorite"))
 
         // The assist chip shares the name; the bar's button is the later element.
         let barButton = try XCTUnwrap(driver.elements.last { $0.isAccessibilityElement && $0.accessibilityLabel == "Add to list" })
         XCTAssertTrue(barButton.accessibilityActivate())
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         XCTAssertEqual(model.pickerSource, .toolbar)
         model.pickerSource = nil
-        ScreenCatalog.settle(0.5)
+        ScreenCatalog.flush(window)
     }
 
     func testTheSplitReusesTheDetailKeepsItsPageAndFollowsTheListItCameFrom() throws {
@@ -268,7 +294,8 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         driver().tap(id: "summary.rate")
         XCTAssertTrue(detail.model.summary.ratingDialogPresented)
         detail.model.summary.ratingDialogPresented = false
-        ScreenCatalog.settle(0.4)
+        spinUntil("rating dialog dismisses") { detail.presentedViewController == nil }
+        ScreenCatalog.flush(window)
     }
 
     func testTheSummaryShowsItsLyricsAndDropsThemWhenThereAreNone() {
@@ -347,16 +374,17 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         driver.tap(id: "summary.chip.add")
         XCTAssertEqual(detail.model.pickerSource, .chip)
         detail.model.pickerSource = nil
-        ScreenCatalog.settle(0.5)
+        spinUntil("picker dismisses") { detail.presentedViewController == nil }
+        ScreenCatalog.flush(window)
 
         driver.tap(id: "summary.chip.afterglow-set-k3f9.remove")
         XCTAssertEqual(TMTagLists.ids(for: "afterglow-set-k3f9"), [669, 122])
-        ScreenCatalog.settle(0.2)
+        driver.wait { !driver.exists(id: "summary.chip.afterglow-set-k3f9") }
         XCTAssertFalse(driver.exists(id: "summary.chip.afterglow-set-k3f9"))
         XCTAssertEqual(detail.undoManager?.undoActionName, "Remove from Afterglow set")
         detail.undoManager?.undo()
         XCTAssertEqual(TMTagLists.ids(for: "afterglow-set-k3f9"), [669, 1809, 122])
-        ScreenCatalog.settle(0.2)
+        driver.wait { driver.exists(id: "summary.chip.afterglow-set-k3f9") }
         XCTAssertTrue(driver.exists(id: "summary.chip.afterglow-set-k3f9"))
     }
 
@@ -373,10 +401,10 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         _ = mountDetail()
         XCTAssertFalse(driver().exists(id: "summary.chip.teachable"))
         DPAppDelegate.addTeachable(1809)
-        ScreenCatalog.settle(0.2)
+        driver().wait { self.driver().label(id: "summary.chip.teachable") == "Teachable Tags" }
         XCTAssertEqual(driver().label(id: "summary.chip.teachable"), "Teachable Tags")
         DPAppDelegate.removeTeachable(1809)
-        ScreenCatalog.settle(0.2)
+        driver().wait { !self.driver().exists(id: "summary.chip.teachable") }
         XCTAssertFalse(driver().exists(id: "summary.chip.teachable"))
     }
 
@@ -454,13 +482,13 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         XCTAssertTrue(driver.exists(label: spoken))
         XCTAssertTrue(driver.exists(label: "Videos open on YouTube inside Tag Master."))
         driver.tap(label: spoken)
-        spinUntil("the browser opens") { detail.presentedViewController != nil }
         func hostsBrowser(_ controller: UIViewController) -> Bool {
             controller is SFSafariViewController || controller.children.contains(where: hostsBrowser)
         }
+        spinUntil("the browser opens") { detail.presentedViewController.map(hostsBrowser) ?? false }
         XCTAssertTrue(hostsBrowser(try XCTUnwrap(detail.presentedViewController)), "YouTube opens in the in-app browser")
         detail.presentedViewController?.dismiss(animated: false)
-        ScreenCatalog.settle(0.3)
+        spinUntil("the browser closes") { detail.presentedViewController == nil }
     }
 
     func testAVideolessTagSaysSo() {
@@ -475,7 +503,8 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
     private func mountPicker(tagId: Int32 = 1809) -> TMListPickerModel {
         let model = TMListPickerModel(tagId: tagId)
         mount(UIHostingController(rootView: TMListPicker(model: model)))
-        ScreenCatalog.settle(0.3)
+        driver().wait { self.driver().exists(id: "picker.done") }
+        ScreenCatalog.flush(window)
         return model
     }
 
@@ -529,14 +558,14 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         let alert = presentedAlert()
         XCTAssertEqual(alert?.title, "New list")
         alert?.tm_type("  Afterglow   set ")
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(window)
         alert?.tm_fire("Create")
-        ScreenCatalog.settle(0.1)
+        spinUntil("prompt clears") { model.namePrompt == nil }
         XCTAssertNil(model.namePrompt)
         let key = try XCTUnwrap(TMTagLists.customKeys().first)
         XCTAssertEqual(TMTagLists.name(for: key), "Afterglow set")
         XCTAssertEqual(TMTagLists.ids(for: key), [1809])
-        ScreenCatalog.settle(0.3)
+        driver().wait { self.driver().isSelected(id: "picker.row.\(key)") }
         XCTAssertTrue(driver().isSelected(id: "picker.row.\(key)"), "A list made elsewhere shows up at once")
     }
 

@@ -53,10 +53,7 @@ final class TMListSyncEmulatorTests: TMBehaviorTestCase {
             "the Firestore emulator is not listening on \(TMListSyncEmulatorTests.host):"
                 + "\(TMListSyncEmulatorTests.firestorePort) (start it with scripts/firestore-emulator.sh tagmaster)"
         )
-    }
-
-    override func setUp() {
-        super.setUp()
+        try super.setUpWithError()
         clearStoredLists()
 
         let apps = TMListSyncEmulatorTests.emulatorApps()

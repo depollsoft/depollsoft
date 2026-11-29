@@ -21,7 +21,7 @@ extension UIAlertController {
         field.text = text
         field.sendActions(for: .editingChanged)
         NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: field)
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(view.window)
     }
 
     /// Runs the handler of the named action, the way tapping it would.
@@ -52,7 +52,12 @@ final class HostedApp {
         host = UIHostingController(rootView: PitchPerfectRoot(models: models))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        ScreenCatalog.settle()
+        window.layoutIfNeeded()
+        ui.wait(5) {
+            self.descendants(of: MultiTouchSurface.Surface.self, in: self.window).contains { $0.window != nil }
+                && self.descendants(of: UINavigationBar.self, in: self.window).contains { $0.window != nil }
+        }
+        ScreenCatalog.flush(window)
     }
 
     func tearDown() {
@@ -73,7 +78,7 @@ final class HostedApp {
             let bottom = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
             let next = min(list.contentOffset.y + list.bounds.height / 3, bottom)
             list.setContentOffset(CGPoint(x: 0, y: next), animated: false)
-            ScreenCatalog.settle(0.05)
+            ScreenCatalog.flush(topPresented.view.window)
         }
     }
 
@@ -89,11 +94,11 @@ final class HostedApp {
         }
         visit(topPresented)
         navigations.forEach { $0.popToRootViewController(animated: false) }
-        ScreenCatalog.settle(0.2)
+        ScreenCatalog.flush(topPresented.view.window)
         for list in descendants(of: UICollectionView.self, in: topPresented.view) where list.window != nil {
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
         }
-        ScreenCatalog.settle(0.1)
+        ScreenCatalog.flush(topPresented.view.window)
     }
 
     var topPresented: UIViewController {
@@ -109,7 +114,13 @@ final class HostedApp {
     /// their accessibility elements) only as they come on screen, and on a
     /// small phone Settings' last rows start below the fold.
     func scrollSheetToBottom() {
-        guard let list = descendants(of: UICollectionView.self, in: topPresented.view).last(where: { $0.window != nil }) else { return }
+        let deadline = Date().addingTimeInterval(2.0)
+        var found: UICollectionView?
+        while found == nil && Date() < deadline {
+            found = descendants(of: UICollectionView.self, in: topPresented.view).last(where: { $0.window != nil })
+            if found == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        guard let list = found else { return }
         for _ in 0..<8 {
             list.layoutIfNeeded()
             let bottom = max(-list.adjustedContentInset.top,
@@ -119,9 +130,36 @@ final class HostedApp {
         }
     }
 
+    private var tabBarController: UITabBarController? {
+        func find(_ controller: UIViewController) -> UITabBarController? {
+            if let tabs = controller as? UITabBarController { return tabs }
+            return controller.children.lazy.compactMap(find).first
+        }
+        return find(host)
+    }
+
     func show(tab index: Int) {
-        models.tab = [.pitchPipe, .notes, .keys, .songs][index]
-        ScreenCatalog.settle()
+        let target: PitchPerfectTab = [.pitchPipe, .notes, .keys, .songs][index]
+        if models.tab == target, tabBarController?.selectedIndex == index {
+            return
+        }
+        models.tab = target
+        window.layoutIfNeeded()
+        let title = ["Pitch Pipe", "Notes", "Keys", "Songs"][index]
+        ui.wait(5) {
+            self.tabBarController?.selectedIndex == index
+                && self.descendants(of: UINavigationBar.self, in: self.window).contains {
+                    $0.window != nil && !$0.isHidden
+                        && ($0.topItem?.title == title || (index == 3 && $0.topItem?.title == "Set Lists"))
+                }
+        }
+        if index == 1 || index == 2 {
+            ui.wait(5) {
+                self.descendants(of: UICollectionView.self, in: self.window)
+                    .contains { $0.window != nil && !$0.isHidden && $0.bounds.height > 100 }
+            }
+        }
+        ScreenCatalog.flush(window)
     }
 
     var songs: SongListModel { models.songs }
@@ -142,7 +180,9 @@ final class HostedApp {
     func showMinorKeys() {
         show(tab: 2)
         models.keys.mode = .minor
-        ScreenCatalog.settle(0.2)
+        let middleMinor = SongEditorSpeech.name(for: (DPKey.minorKeys() as! [DPKey])[6], minor: true)
+        ui.wait(5) { self.ui.exists(label: middleMinor) }
+        ScreenCatalog.settleForCapture(0.2, window: window)
     }
 
     func pressSong(row: Int) {
@@ -209,10 +249,11 @@ final class HostedApp {
     func promptNewSetList(typing text: String?) {
         show(tab: 3)
         ui.tap(id: "setlist.new")
-        ScreenCatalog.settle()
+        ui.wait(5) { self.topPresented is UIAlertController }
         if let text, let alert = topPresented as? UIAlertController {
             alert.pp_type(text)
         }
+        ScreenCatalog.settleForCapture(0.35, window: window)
     }
 
     func confirmDelete(_ list: DPSongList) { songs.confirmDelete(list) }

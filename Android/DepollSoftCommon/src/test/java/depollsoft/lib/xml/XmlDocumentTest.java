@@ -1,7 +1,5 @@
 package depollsoft.lib.xml;
 
-import android.os.Build;
-
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -12,7 +10,7 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
+@Config(sdk = 35)
 public class XmlDocumentTest {
     @Test
     public void parse_simpleXml_builds_tree_with_attributes() {

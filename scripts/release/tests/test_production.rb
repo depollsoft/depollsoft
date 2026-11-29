@@ -299,6 +299,27 @@ Dir.mktmpdir('production-lane-test-') do |directory|
     end
     assert($calls.all? { |call| call.first == :validate }, 'Store changed before capture validation')
   end
+  # Verify optional Xcode CAS and pre-resolved SPM overrides pass through cleanly.
+  begin
+    $existing_build = false
+    $store_version = nil
+    $reject_capture = false
+    ENV['XCODE_CAS_PATH'] = '/tmp/xcode-cas'
+    ENV['XCODE_SOURCE_PACKAGES_PATH'] = '/tmp/SourcePackages'
+    ENV['XCODE_SKIP_PACKAGE_RESOLUTION'] = 'true'
+    $calls = []
+    $lanes.fetch([:ios, :deploy_production]).call(app: 'tagmaster')
+    build = $calls.assoc(:build_ios).last
+    assert(build[:xcargs].include?('COMPILATION_CACHE_ENABLE_CACHING=YES'), 'Missing CAS enable flag')
+    assert(build[:xcargs].include?('COMPILATION_CACHE_CAS_PATH=/tmp/xcode-cas'), 'Missing CAS path')
+    assert(build[:xcargs].include?('COMPILER_INDEX_STORE_ENABLE=NO'), 'Missing index store disable flag')
+    assert(build[:cloned_source_packages_path] == '/tmp/SourcePackages', 'Wrong SourcePackages override')
+    assert(build[:skip_package_dependencies_resolution] == true, 'Did not skip SPM resolution')
+  ensure
+    ENV.delete('XCODE_CAS_PATH')
+    ENV.delete('XCODE_SOURCE_PACKAGES_PATH')
+    ENV.delete('XCODE_SKIP_PACKAGE_RESOLUTION')
+  end
 end
 puts 'PASS: isolated production targets, widget signing, store assets, retries, and capture gate'
 

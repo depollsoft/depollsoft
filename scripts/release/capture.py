@@ -139,8 +139,12 @@ def ios(app, dest):
             print(f'{label}: {seconds}s, success={succeeded}', flush=True)
 
     # Build before booting a simulator, and reuse these products for both sizes.
-    xcode('build', 'build-for-testing', '-jobs', '2', '-destination',
-          'generic/platform=iOS Simulator', *build, env=env, timeout=1500)
+    # Keep -jobs 2 on 14 GiB CI runners to avoid Firebase/gRPC C++ + Swift thrashing,
+    # while letting local builds use all cores.
+    jobs = ['-jobs', '2'] if os.environ.get('CI') == 'true' else []
+    xcode('build', 'build-for-testing', *jobs, '-destination',
+          'generic/platform=iOS Simulator', *build, 'COMPILER_INDEX_STORE_ENABLE=NO',
+          env=env, timeout=1500)
     with tempfile.TemporaryDirectory(prefix='store-ios-') as temp:
         work = Path(temp)
         for family, (model, _) in IOS_DEVICES.items():
@@ -221,8 +225,13 @@ def android(app, dest, serial):
     env = dict(os.environ, ANDROID_SERIAL=serial)
     adb = ['adb', '-s', serial]
     # Only this emulator is targeted, even on hosts with other running devices.
+    gradle_flags = (
+        ['--no-daemon', '--build-cache', '--max-workers=2',
+         '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m']
+        if os.environ.get('CI') == 'true' else []
+    )
     run('./gradlew', f':{config["module"]}:assembleDebug', f':{config["module"]}:assembleDebugAndroidTest',
-        cwd=ROOT / 'Android', env=env)
+        *gradle_flags, cwd=ROOT / 'Android', env=env)
     base = ROOT / 'Android' / config['module'] / 'build/outputs/apk'
     package = config['bundle_id']
     run(*adb, 'install', '-r', base / f'debug/{config["module"]}-debug.apk')

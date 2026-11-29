@@ -2,21 +2,14 @@ package depollsoft.lib.xml;
 
 import static org.junit.Assert.*;
 
-import android.os.Build;
-
 import org.junit.Before;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
 
 import java.util.List;
 
 /**
  * Unit tests for the XmlElement class.
  */
-@RunWith(RobolectricTestRunner.class)
-@Config(sdk = Build.VERSION_CODES.M)
 public class XmlElementTest {
 
     private XmlElement element;
