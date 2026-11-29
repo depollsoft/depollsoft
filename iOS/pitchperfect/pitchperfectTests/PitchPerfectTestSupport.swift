@@ -115,24 +115,12 @@ final class HostedApp {
     /// small phone Settings' last rows start below the fold.
     func scrollSheetToBottom() {
         guard let list = descendants(of: UICollectionView.self, in: topPresented.view).last(where: { $0.window != nil }) else { return }
-        var stablePasses = 0
         for _ in 0..<8 {
             list.layoutIfNeeded()
-            let previousHeight = list.contentSize.height
             let bottom = max(-list.adjustedContentInset.top,
                              list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
             list.setContentOffset(CGPoint(x: list.contentOffset.x, y: bottom), animated: false)
-            CATransaction.flush()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            list.layoutIfNeeded()
-            let updatedBottom = max(-list.adjustedContentInset.top,
-                                    list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
-            if abs(list.contentSize.height - previousHeight) < 0.5 && abs(list.contentOffset.y - updatedBottom) < 0.5 {
-                stablePasses += 1
-                if stablePasses >= 2 { break }
-            } else {
-                stablePasses = 0
-            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
     }
 

@@ -438,7 +438,12 @@ def prepare_from_template(template_dir):
             else:
                 print(f'Warning: simulator {udid} did not settle cleanly to Shutdown; skipping template staging.', flush=True)
         except (OSError, subprocess.SubprocessError) as error:
-            print(f'Warning: could not stage simulator template ({error}); continuing without caching.', flush=True)
+            print(f'Warning: could not stage simulator template ({error}); recreating a clean simulator.', flush=True)
+            try:
+                delete(udid)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            udid = create(f'Depollsoft-Test-{uuid.uuid4()}', model, runtime, owner_identity(parent=True))
 
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:
             stream.write(
