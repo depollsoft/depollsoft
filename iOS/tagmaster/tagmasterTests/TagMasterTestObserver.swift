@@ -18,6 +18,8 @@ final class TagMasterTestObserver: NSObject, XCTestObservation {
         TMBalanceAudioPlayer.usesAudioHardware = false
         // Nor may an alert's text field summon the software keyboard; see TestKeyboard.
         MainActor.assumeIsolated { TestKeyboard.keepAlertFieldsFromRaisingTheKeyboard() }
+        // Nor may Share start the system's sharing service; see TMShareSheet.makeController.
+        MainActor.assumeIsolated { TMShareSheet.makeController = { SharedItemsStandIn(items: $0) } }
         XCTestObservationCenter.shared.addTestObserver(self)
     }
 
@@ -30,4 +32,18 @@ final class TagMasterTestObserver: NSObject, XCTestObservation {
         // From here on, a main thread that stops answering prints its stack; see MainThreadWatchdog.
         MainThreadWatchdog.start()
     }
+}
+
+/// What the hosted tests present in place of the system's activity sheet: it holds the items
+/// Share handed over, and starts no other process.
+final class SharedItemsStandIn: UIViewController, TMShareSheetController {
+    let items: [Any]
+
+    init(items: [Any]) {
+        self.items = items
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }

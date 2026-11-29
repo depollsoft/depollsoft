@@ -29,16 +29,20 @@ final class TagMasterRound2Tests: TMBehaviorTestCase {
     func testShareHandsTheActivitySheetTheTitleLineAndTheLink() throws {
         seedCachedTag(id: 1809, title: "Lost")
         let detail = mountDetail()
-        let items = try XCTUnwrap(detail.model.shareItems)
-        XCTAssertEqual(items.count, 2, "UIKit shared two items, not one item and a message")
-        XCTAssertEqual(items.first as? String, "Lost - Tag Master for iOS")
-        XCTAssertEqual((items.last as? URL)?.absoluteString, "http://tags.depoll.com/tag.php?id=1809")
+        XCTAssertNotNil(detail.model.shareItems)
         UIDriver(window).tap(label: "Share")
+        // The sheet is the test bundle's stand-in; see TMShareSheet.makeController.
+        var sheet: SharedItemsStandIn?
         spinUntil("the activity sheet is up") {
             var top = self.window.rootViewController
             while let next = top?.presentedViewController { top = next }
-            return top is UIActivityViewController
+            sheet = top as? SharedItemsStandIn
+            return sheet != nil
         }
+        let items = try XCTUnwrap(sheet).items
+        XCTAssertEqual(items.count, 2, "UIKit shared two items, not one item and a message")
+        XCTAssertEqual(items.first as? String, "Lost - Tag Master for iOS")
+        XCTAssertEqual((items.last as? URL)?.absoluteString, "http://tags.depoll.com/tag.php?id=1809")
     }
 
     func testANewlyLoadedTagOffersRateAgainButAFailedRefreshKeepsRated() {
