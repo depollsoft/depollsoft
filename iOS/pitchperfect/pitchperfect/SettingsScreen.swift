@@ -73,9 +73,6 @@ private final class LiveSoundPreviewer {
     }
 }
 
-/// Screens pushed onto Settings' NavigationStack.
-enum SettingsDestination: Hashable { case soundPicker }
-
 @Observable
 @MainActor
 final class SettingsModel {
@@ -91,20 +88,8 @@ final class SettingsModel {
     private(set) var classicPitchPipe = false
     private(set) var referencePitch = DPSettingsModel.standardReferencePitch
     private(set) var noteSound = DPNoteSoundPitchPipe
-    /// Value-based stack path: avoids SwiftUI's `navigationDestination(isPresented:)`
-    /// update loop on iOS 27.
-    var path: [SettingsDestination] = []
     /// The sound list is pushed.
-    var showingSoundPicker: Bool {
-        get { path.contains(.soundPicker) }
-        set {
-            if newValue {
-                if !path.contains(.soundPicker) { path.append(.soundPicker) }
-            } else {
-                path.removeAll { $0 == .soundPicker }
-            }
-        }
-    }
+    var showingSoundPicker = false
     private(set) var theme = 0
     private(set) var isSignedIn = false
 
@@ -273,11 +258,12 @@ final class SettingsModel {
 }
 
 struct SettingsScreen: View {
-    @Bindable var model: SettingsModel
+    @StateObject private var box = ModelBox(SettingsModel())
     @Environment(\.dismiss) private var dismiss
     @State private var cellHeights = SettingsCellHeights.lastMeasured
 
     var body: some View {
+        @Bindable var model = box.model
         InstrumentPage(showsBanner: UIDevice.current.userInterfaceIdiom == .phone, tableStyle: .grouped) {
             List {
                 Section {
@@ -369,10 +355,8 @@ struct SettingsScreen: View {
         }
         .onAppear { model.reload() }
         .analyticsScreen("settings")
-        .navigationDestination(for: SettingsDestination.self) { destination in
-            switch destination {
-            case .soundPicker: SoundPickerScreen(model: model)
-            }
+        .navigationDestination(isPresented: $model.showingSoundPicker) {
+            SoundPickerScreen(model: model)
         }
         .alert(model.deleteTitle, isPresented: $model.confirmingDelete) {
             Button("Cancel", role: .cancel) { model.cancelDelete() }
@@ -764,11 +748,8 @@ final class SettingsHost: UIHostingController<SettingsSheet> {
 
 /// Settings with its own navigation bar.
 struct SettingsSheet: View {
-    @StateObject private var box = ModelBox(SettingsModel())
-
     var body: some View {
-        @Bindable var model = box.model
-        NavigationStack(path: $model.path) { SettingsScreen(model: model) }
+        NavigationStack { SettingsScreen() }
     }
 }
 
