@@ -182,15 +182,26 @@ QUIET_SIMULATOR_DAEMONS = (
 
 
 def quiet_background_daemons(udid):
-    """Best-effort disable of heavy simulator indexers that starve 3-core CI VMs."""
+    """Best-effort stop of heavy simulator indexers that starve 3-core CI VMs."""
     xcrun = os.environ.get('XCRUN', 'xcrun')
-    # Only disable (persists in the device's launchd state across boots); avoid
-    # synchronous `launchctl bootout`, which regularly blocks past timeout on iOS 27.
-    script = 'for s in "$@"; do launchctl disable "system/$s" 2>/dev/null || true; done'
+    # Disable respawn and SIGKILL immediately; unlike `launchctl bootout`,
+    # `launchctl kill SIGKILL` does not block waiting for busy daemons to exit.
+    script = (
+        'for s in "$@"; do '
+        'launchctl disable "system/$s" 2>/dev/null || true; '
+        'launchctl kill SIGKILL "system/$s" 2>/dev/null || true; '
+        'done'
+    )
     try:
+        started = time.monotonic()
         subprocess.run(
             [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
             capture_output=True, text=True, timeout=15,
+        )
+        print(
+            f'Quieted {len(QUIET_SIMULATOR_DAEMONS)} simulator background daemons in '
+            f'{time.monotonic() - started:.1f}s',
+            flush=True,
         )
     except (subprocess.SubprocessError, OSError) as error:
         print(f'Simulator background daemon quieting skipped: {error}', flush=True)
