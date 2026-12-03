@@ -179,9 +179,13 @@ def run(command, *,
                         line, buffered = buffered.split('\n', 1)
                         if testing_started is None and TESTING_STARTED.match(line):
                             testing_started = now
+                            print(f'[ios_run] Testing started after {now - started:.1f}s', flush=True)
                         begin = CASE_STARTED.match(line)
                         end = CASE_FINISHED.match(line)
                         if begin:
+                            if not first_test_seen:
+                                delta = f' (+{now - testing_started:.1f}s after Testing started)' if testing_started else ''
+                                print(f'[ios_run] First test started after {now - started:.1f}s{delta}', flush=True)
                             first_test_seen = True
                             active_case = begin[1]
                             case_started = now
@@ -217,7 +221,8 @@ def run(command, *,
                     elif now - last_output >= quiet_limit:
                         stop(f'XCTest produced no output for {quiet_limit:g}s.')
                     elif not first_test_seen and now - last_notice >= 30:
-                        print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed)', flush=True)
+                        phase = 'pre-Testing-started' if testing_started is None else 'post-Testing-started'
+                        print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed, {phase})', flush=True)
                         last_notice = now
         return 1 if stopping is not None else child.wait(timeout=shutdown_timeout)
     finally:

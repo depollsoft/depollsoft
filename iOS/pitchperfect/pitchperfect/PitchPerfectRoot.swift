@@ -50,6 +50,7 @@ struct PitchPerfectRoot: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
+        @Bindable var songs = models.songs
         // The chosen tab is reported from the selection below, not from inside the tabs:
         // a tab's content that read the selection was rebuilt on every switch, and edit
         // mode set during that rebuild was lost; a tab's own appearance can come too late
@@ -64,8 +65,8 @@ struct PitchPerfectRoot: View {
             NavigationStack { KeysScreen(model: models.keys) }
                 .tabItem { TabLabel(title: "Keys", image: "keys.png") }
                 .tag(PitchPerfectTab.keys)
-            NavigationStack {
-                SongListScreen(model: models.songs)
+            NavigationStack(path: $songs.path) {
+                SongListScreen(model: songs)
                     // The song list is where a review may be asked for after a finished task.
                     .reviewCalmScreen()
             }

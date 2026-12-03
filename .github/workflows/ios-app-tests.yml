@@ -174,9 +174,10 @@ jobs:
       # allocation, tar/artifact transfer, and cold xcodebuild launch.
       # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
       # cleanly shut down simulator template via actions/cache so jobs skip the
-      # ~4m first-boot Data Migration and background Spotlight/LaunchServices
-      # settling. The simulator stays shut down during build-for-testing to avoid
-      # CoreSimulator contention, then boots cleanly in ~30s for Run native suites.
+      # ~4m first-boot Data Migration. Keep the simulator shut down during
+      # build-for-testing: booting it concurrently with xcodebuild on a 14 GiB /
+      # 3-vCPU VM causes heavy memory swap-thrashing that inflates builds from
+      # ~2.5m to 9m+.
       - name: Resolve simulator template key
         id: sim_key
         if: runner.environment == 'github-hosted'
