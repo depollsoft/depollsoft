@@ -156,6 +156,30 @@ def ensure_internal_test_group(app_identifier:, tester_email:)
   group.name
 end
 
+def portal_ios_device_udids
+  devices = Spaceship::ConnectAPI::Device.devices_for_platform(
+    platform: "ios",
+    include_mac_in_profiles: false,
+  )
+  devices.map(&:udid).compact.uniq.sort
+end
+
+# True when any matched ad hoc profile is missing a registered portal device or
+# an app and its extensions list different devices (verify_firebase_ipa.py exits 3).
+def ad_hoc_profiles_need_regeneration?(verifier, archive_path, app, profile_manifest, expected_devices_path)
+  system(
+    "python3", verifier,
+    "--archive", archive_path,
+    "--app", app,
+    "--check-profiles", profile_manifest,
+    "--expected-devices", expected_devices_path,
+  )
+  status = $?.exitstatus
+  return true if status == 3
+  UI.user_error!("Could not check the ad hoc profiles' devices (exit #{status})") unless status == 0
+  false
+end
+
 def build_private_app(
   scheme:,
   config_dir:,
@@ -443,8 +467,10 @@ platform :ios do
     identifiers = [config[:bundle_identifier], config[:extension_bundle_identifier]].compact
     verifier = File.join(__dir__, "verify_firebase_ipa.py")
     sh("python3", verifier, "--archive", archive_path, "--app", app)
-    # Ad hoc profiles embed device UDIDs. Regenerate whenever the portal's device list has
-    # changed, so a newly registered iPhone or iPad can install the next Firebase build.
+    # Ad hoc profiles embed device UDIDs. CI restores a match archive without stored
+    # ad hoc profiles, so force_for_new_devices alone leaves stale portal profiles
+    # untouched. Check the matched profiles against the portal's enabled iOS devices
+    # and regenerate them together whenever any device is missing or bundles differ.
     match(
       type: "adhoc",
       readonly: false,
@@ -452,20 +478,39 @@ platform :ios do
       app_identifier: identifiers,
       api_key: api_key,
     )
-    # Match may suffix a replacement profile's name after capabilities change.
-    mapping = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
-    profiles = identifiers.to_h { |identifier| [identifier, mapping.fetch(identifier)] }
+    expected_devices = portal_ios_device_udids
+    UI.user_error!("No enabled iOS devices found on the Apple Developer portal") if expected_devices.empty?
     output_directory = File.join(IOS_ROOT, "build")
     FileUtils.mkdir_p(output_directory)
     output_path = File.join(output_directory, config[:output_name])
     Dir.mktmpdir("firebase-export-") do |directory|
-      profile_paths = identifiers.to_h do |identifier|
-        [identifier, ENV.fetch("sigh_#{identifier}_adhoc_profile-path")]
-      end
+      expected_devices_file = File.join(directory, "ExpectedDevices.plist")
+      File.write(expected_devices_file, expected_devices.to_plist)
       profile_manifest = File.join(directory, "Profiles.plist")
-      File.write(profile_manifest, profile_paths.to_plist)
+      write_manifest = proc do
+        profile_paths = identifiers.to_h do |identifier|
+          [identifier, ENV.fetch("sigh_#{identifier}_adhoc_profile-path")]
+        end
+        File.write(profile_manifest, profile_paths.to_plist)
+      end
+      write_manifest.call
+      if ad_hoc_profiles_need_regeneration?(verifier, archive_path, app, profile_manifest, expected_devices_file)
+        UI.important("Ad hoc profiles are missing registered devices or differ across bundles; regenerating together")
+        match(
+          type: "adhoc",
+          readonly: false,
+          force: true,
+          app_identifier: identifiers,
+          api_key: api_key,
+        )
+        write_manifest.call
+      end
+      # Match may suffix a replacement profile's name after capabilities change.
+      mapping = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
+      profiles = identifiers.to_h { |identifier| [identifier, mapping.fetch(identifier)] }
       sh("python3", verifier, "--archive", archive_path, "--app", app,
-         "--prepare-profiles", profile_manifest)
+         "--prepare-profiles", profile_manifest,
+         "--expected-devices", expected_devices_file)
       export_options = File.join(directory, "ExportOptions.plist")
       export_path = File.join(directory, "ipa")
       File.write(export_options, {
@@ -480,7 +525,8 @@ platform :ios do
          "-exportOptionsPlist", export_options, "-exportPath", export_path)
       ipas = Dir.glob(File.join(export_path, "*.ipa"))
       UI.user_error!("Expected one exported IPA, found #{ipas.length}") unless ipas.length == 1
-      sh("python3", verifier, "--ipa", ipas.first, "--app", app)
+      sh("python3", verifier, "--ipa", ipas.first, "--app", app,
+         "--expected-devices", expected_devices_file)
       FileUtils.cp(ipas.first, output_path)
     end
     UI.success("Verified Firebase IPA: #{output_path}")

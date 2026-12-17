@@ -65,6 +65,74 @@ class SigningTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "widget extension is missing"):
                 verifier.inspect_bundles(Path(directory), "PitchPerfect")
 
+    def test_same_devices_matching_bundles(self):
+        verifier.check_same_devices({
+            "depollsoft.pitchperfect.private": {"ProvisionedDevices": ["AAA", "BBB"]},
+            "depollsoft.pitchperfect.private.widget": {"ProvisionedDevices": ["bbb", "aaa"]},
+        })
+
+    def test_same_devices_single_bundle(self):
+        verifier.check_same_devices({
+            "depollsoft.tagmaster.private": {"ProvisionedDevices": ["AAA"]},
+        })
+
+    def test_same_devices_rejects_mismatched_widget(self):
+        with self.assertRaisesRegex(ValueError, "list different devices"):
+            verifier.check_same_devices({
+                "depollsoft.pitchperfect.private": {"ProvisionedDevices": ["AAA", "BBB"]},
+                "depollsoft.pitchperfect.private.widget": {"ProvisionedDevices": ["AAA"]},
+            })
+
+    def test_expected_devices_passes_when_all_registered_present(self):
+        verifier.check_expected_devices(
+            {"depollsoft.tagmaster.private": {"ProvisionedDevices": ["AAA", "bbb"]}},
+            ["aaa", "BBB"],
+        )
+
+    def test_expected_devices_rejects_missing_new_iphone(self):
+        with self.assertRaisesRegex(ValueError, "missing 1 registered device"):
+            verifier.check_expected_devices(
+                {"depollsoft.tagmaster.private": {"ProvisionedDevices": ["OLD-PHONE"]}},
+                ["OLD-PHONE", "NEW-IPHONE"],
+            )
+
+    def test_expected_devices_rejects_empty_expected_list(self):
+        with self.assertRaisesRegex(ValueError, "at least one registered iOS device"):
+            verifier.check_expected_devices(
+                {"depollsoft.tagmaster.private": {"ProvisionedDevices": ["OLD-PHONE"]}},
+                [],
+            )
+
+    def test_cli_check_profiles_exits_3_when_missing_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "Profiles.plist"
+            expected = root / "ExpectedDevices.plist"
+            with manifest.open("wb") as out:
+                plistlib.dump({"depollsoft.tagmaster.private": str(root / "tm.mobileprovision")}, out)
+            with expected.open("wb") as out:
+                plistlib.dump(["OLD-PHONE", "NEW-IPHONE"], out)
+            original_read_profile = verifier.read_profile
+            original_argv = sys.argv
+            try:
+                verifier.read_profile = lambda _path: {"ProvisionedDevices": ["OLD-PHONE"]}
+                sys.argv = [
+                    "verify_firebase_ipa.py",
+                    "--archive", str(root),
+                    "--app", "TagMaster",
+                    "--check-profiles", str(manifest),
+                    "--expected-devices", str(expected),
+                ]
+                with self.assertRaises(SystemExit) as exit_info:
+                    verifier.main()
+                self.assertEqual(exit_info.exception.code, 3)
+
+                verifier.read_profile = lambda _path: {"ProvisionedDevices": ["OLD-PHONE", "NEW-IPHONE"]}
+                verifier.main()
+            finally:
+                verifier.read_profile = original_read_profile
+                sys.argv = original_argv
+
 
 if __name__ == "__main__":
     unittest.main()

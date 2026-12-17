@@ -1,35 +1,34 @@
-name: Re-export verified Pitch Perfect to Firebase
+name: Re-export verified iOS previews to Firebase
 
 on:
   workflow_dispatch:
     inputs:
       preview_run_id:
-        description: Successful same-repository PR Preview run containing the widget
-        required: false
+        description: Successful same-repository PR Preview run ID
+        required: true
         type: string
-      archive_artifact:
-        description: Exact ios-preview artifact name from that run
+      apps:
+        description: Which iOS apps to re-export
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - PitchPerfect
+          - TagMaster
+      release_notes:
+        description: Reason included in Firebase release notes
         required: false
-        type: string
-
-      draft_release:
-        description: Private draft release containing a locally built archive, instead of an Actions artifact
-        required: false
-        type: string
-      archive_sha256:
-        description: Expected SHA-256 of the draft release archive
-        required: false
+        default: Refreshed Ad Hoc provisioning profiles.
         type: string
 
 permissions:
   actions: read
+  contents: read
   pull-requests: read
-  # GitHub exposes draft releases only to tokens with push access.
-  # Checkout does not persist this token; it is passed only to archive retrieval.
-  contents: write
 
 concurrency:
-  group: firebase-pitchperfect-reexport
+  group: firebase-ios-reexport
   cancel-in-progress: false
 
 jobs:
@@ -40,7 +39,7 @@ jobs:
     env:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
-      DRAFT_RELEASE: ${{ inputs.draft_release }}
+      SELECTED_APPS: ${{ inputs.apps }}
     steps:
       - name: Checkout trusted tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -49,16 +48,13 @@ jobs:
           persist-credentials: false
 
       - name: Validate source archive provenance
-        if: inputs.draft_release == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SOURCE_RUN: ${{ inputs.preview_run_id }}
-          ARTIFACT: ${{ inputs.archive_artifact }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
-          [[ "$ARTIFACT" =~ ^ios-preview-[0-9]+-[0-9]+(-pitchperfect)?$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source-run.json"
           python3 - <<'PY'
           import json, os
@@ -72,80 +68,62 @@ jobs:
               env.write('SOURCE_SHA=' + run['head_sha'] + '\n')
           PY
 
-      - name: Download existing unsigned widget archive
-        if: inputs.draft_release == ''
+      - name: Download unsigned archives from PR Preview
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ inputs.archive_artifact }}
+          pattern: "ios-preview-*"
           path: preview-artifacts/ios
+          merge-multiple: true
           repository: ${{ github.repository }}
           run-id: ${{ inputs.preview_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download checked archive from private draft release
-        if: inputs.draft_release != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPECTED_SHA256: ${{ inputs.archive_sha256 }}
+      - name: Expand archives and assign fresh build number
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
-          gh release view "$DRAFT_RELEASE" --repo "$GITHUB_REPOSITORY" \
-            --json isDraft,targetCommitish > "$RUNNER_TEMP/source-run.json"
-          python3 - <<'PY'
-          import json, os, re, subprocess
-          repo = os.environ['GITHUB_REPOSITORY']
-          with open(os.path.join(os.environ['RUNNER_TEMP'], 'source-run.json')) as source:
-              release = json.load(source)
-          assert release['isDraft'], 'Only unpublished draft releases are accepted'
-          sha = release['targetCommitish']
-          assert re.fullmatch('[0-9a-f]{40}', sha), 'Release must pin a full source commit'
-          pulls = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/commits/{sha}/pulls']))
-          assert any(pr['state'] == 'open' and pr['head']['sha'] == sha and
-                     pr['head']['repo']['full_name'] == repo for pr in pulls), 'Source must be a current same-repo PR head'
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write('SOURCE_SHA=' + sha + '\n')
-          PY
-          mkdir -p preview-artifacts/ios
-          gh release download "$DRAFT_RELEASE" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'PitchPerfect-private.xcarchive.zip' --dir preview-artifacts/ios
-          actual="$(shasum -a 256 preview-artifacts/ios/PitchPerfect-private.xcarchive.zip | awk '{print $1}')"
-          [[ "$actual" == "$EXPECTED_SHA256" ]]
-      - name: Expand archive and assign fresh build number
-        shell: bash
-        run: |
-          set -euo pipefail
-          ditto -x -k preview-artifacts/ios/PitchPerfect-private.xcarchive.zip preview-artifacts/ios
+          case "$SELECTED_APPS" in
+            both) app_list="PitchPerfect TagMaster" ;;
+            PitchPerfect|TagMaster) app_list="$SELECTED_APPS" ;;
+            *) echo "Unsupported apps selection: $SELECTED_APPS" >&2; exit 1 ;;
+          esac
+          export APP_LIST="$app_list"
+          echo "APP_LIST=$app_list" >> "$GITHUB_ENV"
+          for app in $app_list; do
+            zip="preview-artifacts/ios/${app}-private.xcarchive.zip"
+            test -f "$zip"
+            ditto -x -k "$zip" preview-artifacts/ios
+            test -d "preview-artifacts/ios/${app}-private.xcarchive"
+          done
           python3 - <<'PY'
           import os, plistlib, time
           from pathlib import Path
-          archive = Path('preview-artifacts/ios/PitchPerfect-private.xcarchive')
           version = str(int(time.time()) // 10)
-          apps = list((archive / 'Products/Applications').glob('*.app'))
-          assert len(apps) == 1
-          app = apps[0]
-          for bundle in [app, *list((app / 'PlugIns').glob('*.appex'))]:
-              path = bundle / 'Info.plist'
+          for app_name in os.environ['APP_LIST'].split():
+              archive = Path(f'preview-artifacts/ios/{app_name}-private.xcarchive')
+              apps = list((archive / 'Products/Applications').glob('*.app'))
+              assert len(apps) == 1, f'Expected one .app in {archive}'
+              app = apps[0]
+              plugins_dir = app / 'PlugIns'
+              plugins = list(plugins_dir.glob('*.appex')) if plugins_dir.is_dir() else []
+              for bundle in [app, *plugins]:
+                  path = bundle / 'Info.plist'
+                  with path.open('rb') as source:
+                      info = plistlib.load(source)
+                  info['CFBundleVersion'] = version
+                  if bundle == app:
+                      info['PrivateBuildNumber'] = version
+                  with path.open('wb') as output:
+                      plistlib.dump(info, output)
+              path = archive / 'Info.plist'
               with path.open('rb') as source:
                   info = plistlib.load(source)
-              info['CFBundleVersion'] = version
-              if bundle == app:
-                  info['PrivateBuildNumber'] = version
+              info['ApplicationProperties']['CFBundleVersion'] = version
               with path.open('wb') as output:
                   plistlib.dump(info, output)
-          path = archive / 'Info.plist'
-          with path.open('rb') as source:
-              info = plistlib.load(source)
-          if os.environ.get('DRAFT_RELEASE'):
-              assert info.get('SourceCommit') == os.environ['SOURCE_SHA'], 'Archive source commit differs'
-          info['ApplicationProperties']['CFBundleVersion'] = version
-          with path.open('wb') as output:
-              plistlib.dump(info, output)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('BUILD_NUMBER=' + version + '\n')
-          print('Recovery build ' + version)
+          print('Re-export build ' + version)
           PY
           developer_dir=/Applications/Xcode_27.1.app/Contents/Developer
           if [[ ! -d "$developer_dir" ]]; then
@@ -193,42 +171,77 @@ jobs:
           git clone --bare "$source" "$source.git"
           echo "MATCH_GIT_URL=file://$source.git" >> "$GITHUB_ENV"
 
-      - name: Sign and verify app and widget
+      - name: Sign and verify selected apps
         working-directory: iOS
         env:
           APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-        run: >-
-          bundle exec fastlane export_firebase_private app:PitchPerfect
-          archive:"$GITHUB_WORKSPACE/preview-artifacts/ios/PitchPerfect-private.xcarchive"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for app in $APP_LIST; do
+            echo "::group::Export $app"
+            bundle exec fastlane export_firebase_private \
+              app:"$app" \
+              archive:"$GITHUB_WORKSPACE/preview-artifacts/ios/${app}-private.xcarchive"
+            echo "::endgroup::"
+          done
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "22"
 
-      - name: Publish verified IPA directly to Firebase
+      - name: Install firebase-tools
+        shell: bash
+        # zizmor: ignore[adhoc-packages] exact version pinned
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/firebase-tools"
+          npm install --prefix "$RUNNER_TEMP/firebase-tools" --no-audit --no-fund firebase-tools@15.37.0
+
+      - name: Publish verified IPAs to Firebase
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_PITCHPERFECT_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_PITCHPERFECT_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_PITCHPERFECT_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_TAGMASTER_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_TAGMASTER_SERVICE_ACCOUNT_JSON }}
           TESTER_GROUPS: ${{ vars.FIREBASE_APP_DISTRIBUTION_GROUPS }}
+          RELEASE_NOTES_PREFIX: ${{ inputs.release_notes }}
         shell: bash
         run: |
           set -euo pipefail
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/reexport-firebase-$GITHUB_RUN_ID.json"
-          umask 077
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          npx --yes firebase-tools@15.37.0 appdistribution:distribute iOS/build/PitchPerfect-private.ipa \
-            --app '1:402153260205:ios:9eb7589d0e3abe5b91f224' \
-            --groups "$TESTER_GROUPS" \
-            --release-notes "Widget signing repair. Build $BUILD_NUMBER. Source $SOURCE_SHA. App and widget signatures and private App Group verified before upload."
-          echo "Published verified widget build $BUILD_NUMBER from $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          notes="${RELEASE_NOTES_PREFIX:-Refreshed Ad Hoc provisioning profiles.} Build $BUILD_NUMBER. Source $SOURCE_SHA."
+          for app in $APP_LIST; do
+            credentials="$RUNNER_TEMP/reexport-firebase-${GITHUB_RUN_ID}-${app}.json"
+            if [[ "$app" == "PitchPerfect" ]]; then
+              service_account="$FIREBASE_PITCHPERFECT_SERVICE_ACCOUNT_JSON"
+              firebase_app_id='1:402153260205:ios:9eb7589d0e3abe5b91f224'
+            else
+              service_account="$FIREBASE_TAGMASTER_SERVICE_ACCOUNT_JSON"
+              firebase_app_id='1:572337670650:ios:5a5295f5bb91237e4bbc43'
+            fi
+            if [[ -z "$service_account" ]]; then
+              echo "Missing Firebase credentials for $app." >&2
+              exit 1
+            fi
+            umask 077
+            printf '%s' "$service_account" > "$credentials"
+            GOOGLE_APPLICATION_CREDENTIALS="$credentials" \
+              "$RUNNER_TEMP/firebase-tools/node_modules/.bin/firebase" \
+              appdistribution:distribute "iOS/build/${app}-private.ipa" \
+              --app "$firebase_app_id" \
+              --groups "$TESTER_GROUPS" \
+              --release-notes "$notes"
+            rm -f "$credentials"
+            echo "Published verified $app build $BUILD_NUMBER from $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Remove temporary signing and build files
         if: always()
         shell: bash
         run: |
           rm -rf "$RUNNER_TEMP/reexport-match-$GITHUB_RUN_ID" "$RUNNER_TEMP/reexport-match-$GITHUB_RUN_ID.git"
-          rm -f "$RUNNER_TEMP/reexport-firebase-$GITHUB_RUN_ID.json" "$RUNNER_TEMP/source-run.json"
+          rm -rf "$RUNNER_TEMP/firebase-tools"
+          rm -f "$RUNNER_TEMP/reexport-firebase-${GITHUB_RUN_ID}-"*.json "$RUNNER_TEMP/source-run.json"
           rm -rf preview-artifacts iOS/build
