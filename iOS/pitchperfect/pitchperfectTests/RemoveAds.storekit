@@ -8,17 +8,17 @@
   },
   "subscriptionGroups" : [
     {
-      "id" : "4211000",
+      "id" : "22733763",
       "localizations" : [],
-      "name" : "Pitch Perfect",
+      "name" : "Pitch Perfect — Remove Ads",
       "subscriptions" : [
         {
           "adHocOffers" : [],
           "codeOffers" : [],
-          "displayPrice" : "1.99",
+          "displayPrice" : "1.00",
           "familyShareable" : false,
           "groupNumber" : 1,
-          "internalID" : "4211001",
+          "internalID" : "6850125715",
           "introductoryOffer" : null,
           "localizations" : [
             {
@@ -28,9 +28,9 @@
             }
           ],
           "productID" : "depollsoft.pitchperfect.removeads",
-          "recurringSubscriptionPeriod" : "P1Y",
+          "recurringSubscriptionPeriod" : "P1M",
           "referenceName" : "Remove Ads",
-          "subscriptionGroupID" : "4211000",
+          "subscriptionGroupID" : "22733763",
           "type" : "RecurringSubscription"
         }
       ]
