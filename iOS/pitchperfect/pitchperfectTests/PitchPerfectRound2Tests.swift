@@ -209,11 +209,16 @@ final class RowAndSettingsDetailTests: PitchPerfectTestCase {
         let place = min(bottom, 400)
         XCTAssertGreaterThan(place, 40, "large text makes Settings taller than its sheet")
         first.setContentOffset(CGPoint(x: 0, y: place), animated: false)
+        // Scrolling the subscription rows into view replaces estimated heights
+        // with measured ones. Compare the position the user actually left.
+        ScreenCatalog.flush(app.window)
+        let settledOffset = first.contentOffset.y
+        XCTAssertGreaterThan(settledOffset, 40)
         app.sheet.tap(id: "checkmark")
         settle { app.topPresented === app.host }
         let second = try openList()
         XCTAssertTrue(first === second, "one Settings for the app's life, as UIKit presented it")
-        settle { abs(second.contentOffset.y - place) < 0.5 }
+        settle { abs(second.contentOffset.y - settledOffset) < 0.5 }
         app.sheet.tap(id: "checkmark")
         settle { app.topPresented === app.host }
     }

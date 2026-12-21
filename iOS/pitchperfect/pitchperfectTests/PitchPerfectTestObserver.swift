@@ -35,6 +35,9 @@ final class PitchPerfectTestObserver: NSObject, XCTestObservation {
         // The first Canvas and alert pay their one-off rendering cost here, not in a test; see TestRendering.
         MainActor.assumeIsolated {
             TestRendering.warmUp([AnyView(PitchInstrumentView(model: PitchPipeModel()).frame(width: 360, height: 360))])
+            // Firebase Analytics observes the payment queue. Select the local
+            // store before that first access pins a fresh simulator to Sandbox.
+            _ = AdSubscriptionTests.storeSession
             Self.startFirebase()
         }
         // From here on, a main thread that stops answering prints its stack; see MainThreadWatchdog.

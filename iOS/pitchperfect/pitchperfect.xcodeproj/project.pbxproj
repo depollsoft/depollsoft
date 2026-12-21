@@ -96,6 +96,7 @@
 		0E3EF7071698241E6A8C6EF4 /* NotePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C09DC8867DDC5E669C1260E4 /* NotePlayer.swift */; };
 		F9F1588A1855E2F6BB5DCBF8 /* PitchInstrument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27355AA5E07A3186FEF6C80C /* PitchInstrument.swift */; };
 		6D8FD38F5D9F1431C9935FF5 /* AdBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BDEFC918D17ACF1E9D95861 /* AdBanner.swift */; };
+		F23943026B0184326F725A81 /* AdSubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23943026B0184326F725A82 /* AdSubscription.swift */; };
 		B4BBE1C30AD69DF4361CD38F /* InstrumentScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0B4DB1AA978FCB636E8D3A8 /* InstrumentScreens.swift */; };
 		CA233395DC30C3E320623386 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B5021FDF7F1E4BB6CD18D06 /* SettingsScreen.swift */; };
 		46B1EE24731D112A7A825283 /* SongListScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FA8FCD8CB75B3D2978B6BD4 /* SongListScreen.swift */; };
@@ -152,6 +153,8 @@
 		0605DC160601C8B05FD74E55 /* PitchPerfectListScrollingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 159D628260ED694920D9740A /* PitchPerfectListScrollingTests.swift */; };
 		ADEF10F26910267DFAD30C0D /* PitchPerfectNoteSoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0045E70110B1D76029B45C07 /* PitchPerfectNoteSoundTests.swift */; };
 		D4909E148F071ACC11304FDF /* PitchPerfectFoldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54FEC6728DC1FD3D7A073C2C /* PitchPerfectFoldTests.swift */; };
+		F23943026B0184326F725A83 /* AdSubscriptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23943026B0184326F725A84 /* AdSubscriptionTests.swift */; };
+		F23943026B0184326F725A85 /* RemoveAds.storekit in Resources */ = {isa = PBXBuildFile; fileRef = F23943026B0184326F725A86 /* RemoveAds.storekit */; };
 		470F95B5DBAA80E51CE1B06B /* ClassicPitchPipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A118FAD2D7E836E64EBB82DC /* ClassicPitchPipeTests.swift */; };
 		1C1879ED0EA02A70637C0755 /* PitchPerfectAnalyticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF1DAB9D66FA11654DFD30F /* PitchPerfectAnalyticsTests.swift */; };
 		1F162A3E6D015D56AB99FD87 /* PitchPerfectSongManagementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5965ABAE6CDE569D817AF0A5 /* PitchPerfectSongManagementTests.swift */; };
@@ -270,6 +273,7 @@
 		C09DC8867DDC5E669C1260E4 /* NotePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotePlayer.swift; sourceTree = "<group>"; };
 		27355AA5E07A3186FEF6C80C /* PitchInstrument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchInstrument.swift; sourceTree = "<group>"; };
 		2BDEFC918D17ACF1E9D95861 /* AdBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdBanner.swift; sourceTree = "<group>"; };
+		F23943026B0184326F725A82 /* AdSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdSubscription.swift; sourceTree = "<group>"; };
 		D0B4DB1AA978FCB636E8D3A8 /* InstrumentScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstrumentScreens.swift; sourceTree = "<group>"; };
 		3B5021FDF7F1E4BB6CD18D06 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		9FA8FCD8CB75B3D2978B6BD4 /* SongListScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongListScreen.swift; sourceTree = "<group>"; };
@@ -376,6 +380,8 @@
 		159D628260ED694920D9740A /* PitchPerfectListScrollingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectListScrollingTests.swift; sourceTree = "<group>"; };
 		0045E70110B1D76029B45C07 /* PitchPerfectNoteSoundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectNoteSoundTests.swift; sourceTree = "<group>"; };
 		54FEC6728DC1FD3D7A073C2C /* PitchPerfectFoldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectFoldTests.swift; sourceTree = "<group>"; };
+		F23943026B0184326F725A84 /* AdSubscriptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdSubscriptionTests.swift; sourceTree = "<group>"; };
+		F23943026B0184326F725A86 /* RemoveAds.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = RemoveAds.storekit; sourceTree = "<group>"; };
 		A118FAD2D7E836E64EBB82DC /* ClassicPitchPipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassicPitchPipeTests.swift; sourceTree = "<group>"; };
 		BFF1DAB9D66FA11654DFD30F /* PitchPerfectAnalyticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectAnalyticsTests.swift; sourceTree = "<group>"; };
 		5965ABAE6CDE569D817AF0A5 /* PitchPerfectSongManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectSongManagementTests.swift; sourceTree = "<group>"; };
@@ -643,6 +649,7 @@
 				3B5021FDF7F1E4BB6CD18D06 /* SettingsScreen.swift */,
 				D0B4DB1AA978FCB636E8D3A8 /* InstrumentScreens.swift */,
 				2BDEFC918D17ACF1E9D95861 /* AdBanner.swift */,
+				F23943026B0184326F725A82 /* AdSubscription.swift */,
 				27355AA5E07A3186FEF6C80C /* PitchInstrument.swift */,
 				C09DC8867DDC5E669C1260E4 /* NotePlayer.swift */,
 				5EE882C5C5C2C17F27D689E0 /* PlateStyle.swift */,
@@ -681,6 +688,8 @@
 				BFF1DAB9D66FA11654DFD30F /* PitchPerfectAnalyticsTests.swift */,
 				A118FAD2D7E836E64EBB82DC /* ClassicPitchPipeTests.swift */,
 				54FEC6728DC1FD3D7A073C2C /* PitchPerfectFoldTests.swift */,
+				F23943026B0184326F725A84 /* AdSubscriptionTests.swift */,
+				F23943026B0184326F725A86 /* RemoveAds.storekit */,
 				0045E70110B1D76029B45C07 /* PitchPerfectNoteSoundTests.swift */,
 				159D628260ED694920D9740A /* PitchPerfectListScrollingTests.swift */,
 				752FECB8F6E22E2770D906A3 /* InstrumentRealAudioTests.swift */,
@@ -942,6 +951,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				63DC36D8151E9000007C46DB /* InfoPlist.strings in Resources */,
+				F23943026B0184326F725A85 /* RemoveAds.storekit in Resources */,
 				63A99D7F15883F2900C78CC0 /* MusiQwik.ttf in Resources */,
 				63A99D8015883F2900C78CC0 /* MusiQwikB.ttf in Resources */,
 				63A99D8115883F2900C78CC0 /* MusiSync.ttf in Resources */,
@@ -1019,6 +1029,7 @@
 				CA233395DC30C3E320623386 /* SettingsScreen.swift in Sources */,
 				B4BBE1C30AD69DF4361CD38F /* InstrumentScreens.swift in Sources */,
 				6D8FD38F5D9F1431C9935FF5 /* AdBanner.swift in Sources */,
+				F23943026B0184326F725A81 /* AdSubscription.swift in Sources */,
 				F9F1588A1855E2F6BB5DCBF8 /* PitchInstrument.swift in Sources */,
 				0E3EF7071698241E6A8C6EF4 /* NotePlayer.swift in Sources */,
 				034385170E3FFBB8DAC2F600 /* PlateStyle.swift in Sources */,
@@ -1053,6 +1064,7 @@
 				1C1879ED0EA02A70637C0755 /* PitchPerfectAnalyticsTests.swift in Sources */,
 				470F95B5DBAA80E51CE1B06B /* ClassicPitchPipeTests.swift in Sources */,
 				D4909E148F071ACC11304FDF /* PitchPerfectFoldTests.swift in Sources */,
+				F23943026B0184326F725A83 /* AdSubscriptionTests.swift in Sources */,
 				ADEF10F26910267DFAD30C0D /* PitchPerfectNoteSoundTests.swift in Sources */,
 				0605DC160601C8B05FD74E55 /* PitchPerfectListScrollingTests.swift in Sources */,
 				A130958F168AE0846420AE2D /* InstrumentRealAudioTests.swift in Sources */,

@@ -191,6 +191,17 @@ the XCUITest bundles and `scripts/release/capture.py` use them.
   screen's controller. Privacy choices, presented from UIKit, reports its
   dismissal from `PrivacyChoicesHost.viewDidDisappear`, once it has really
   gone, so the ad-consent flow that follows can present.
+- **Pitch Perfect ad removal.** The App Store auto-renewable subscription
+  `depollsoft.pitchperfect.removeads` belongs to the Apple Account. No Firebase
+  login is required. StoreKit supplies the price and period. Only an available
+  offer shows “Tired of Ads?” above the banner and Remove Ads in Settings.
+  Restore Purchases works without an offer. A verified entitlement removes the
+  whole slot, including in the song editor, and skips ad consent.
+  For local purchases select `pitchperfectTests/RemoveAds.storekit` under Run →
+  Options → StoreKit Configuration in a local copy of the scheme. Its price
+  and period are test data. `AdSubscriptionTests` loads it automatically and
+  writes the offer and before/after captures when `TEST_RUNNER_SCREEN_CATALOG_DIR`
+  is set.
 - **Models built once.** Screens whose model observes notifications or starts
   an auth listener keep it in `@StateObject ModelBox`: `@State`'s initial value
   is evaluated again every time the view struct is recreated.

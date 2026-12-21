@@ -8,6 +8,7 @@
 //
 
 import GoogleMobileAds
+import StoreKit
 import SwiftUI
 import UIKit
 
@@ -137,9 +138,11 @@ struct BannerAdSlot: UIViewRepresentable {
 /// A screen on the instrument: content over the staff, docked banner below.
 struct InstrumentPage<Content: View>: View {
     var showsBanner = true
+    var offersRemoval = true
     /// The style of the UIKit table this screen's list stands in for.
     var tableStyle = UITableView.Style.plain
     @ViewBuilder let content: () -> Content
+    @State private var selectedOffer: Product?
     /// An iPhone Duo standing half open (tabletop): the fold runs across the page.
     @State private var standing = false
     @State private var hingeStatus = 0
@@ -148,7 +151,7 @@ struct InstrumentPage<Content: View>: View {
         // Standing, the banner tops the upper half, so the keys on the lower half
         // under the fingers have the room it took and never sit against an ad.
         BannerStack(bannerOnTop: standing) {
-            if showsBanner { banner }
+            if showsBanner && AdSubscription.shared.state == .free { banner }
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -166,11 +169,27 @@ struct InstrumentPage<Content: View>: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .staffScreenBackground()
         .tableMargins(style: tableStyle)
+        .sheet(item: $selectedOffer) { RemoveAdsSheet(offer: $0) }
     }
 
     private var banner: some View {
-        BannerAdSlot()
-            .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            if offersRemoval, !AdBanner.suppressed, let offer = AdSubscription.shared.offer {
+                Button { selectedOffer = offer } label: {
+                    Text("Tired of Ads?")
+                        .font(.footnote.italic())
+                        .underline()
+                        .foregroundStyle(Plate.inkSecondary)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("View the Remove Ads subscription")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            BannerAdSlot()
+                .accessibilityHidden(true)
+        }
     }
 }
 
