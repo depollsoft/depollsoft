@@ -98,6 +98,8 @@ Pitch Perfect Android also requires round and square Wear OS captures. Boot disp
 
 Each watch capture holds the C4 cell so the instrument is shown sounding. The watch images must match the current source and actual display shapes. The Play lane uploads them through `wearScreenshots` and releases the current watch binary on `wear:production`. Watch-specific notes in `apps.json` are exported under the watch build number; phone notes remain the plan's default changelog. Actions creates and captures the watch emulators automatically and deletes each before starting the next device. Wear OS images can require larger partitions than the requested 2 GB; provision sufficient free disk space on capture runners. The workflow never removes host SDKs.
 
+Pitch Perfect iOS captures include its Apple Watch app on a temporary Apple Watch Series 12 (46mm), so a watchOS simulator runtime the selected Xcode supports must be installed. The simulator can press only one note, so debug builds of the watch app hold down the notes named in `WATCH_STORE_CELLS` themselves (`WatchStoreScene.swift`). `WATCH_SCENES` in `capture.py` lists the scenes. They upload with the iPhone and iPad screenshots.
+
 Build a gallery for a capture bundle:
 
 ```sh
@@ -151,11 +153,7 @@ gh workflow run release-signing.yml -f app=tagmaster
 
 `Provision production signing` runs only from `main`, creates or repairs profiles for the selected app, and stores them in the encrypted signing repository. It requires a signing-repository credential with write access. It does not upload a binary or release an app. During implementation, the remote signing repository had Pitch Perfect's production app/widget profiles but lacked Tag Master's production profile, so run this for Tag Master after the tooling PR merges.
 
-Pitch Perfect's iPhone app embeds its Apple Watch app (`PitchPerfectWatch`), which has an App ID and profile of its own. Before the first release that contains it:
-
-1. Run `gh workflow run release-signing.yml -f app=pitchperfect`. It registers `depollsoft.pitchperfect.watchkitapp` if it is missing and stores its profile.
-2. For `/deploy` previews, set the `MATCH_FORCE_REGENERATE` Actions secret to `true` for one preview deploy, then clear it. That does the same for `depollsoft.pitchperfect.private.watchkitapp`. Firebase App Distribution registers and provisions the private watch app itself.
-3. Add Apple Watch screenshots to the App Store listing. `capture.py` does not make them yet, and App Store Connect asks for them once a build contains a watch app.
+Pitch Perfect's iPhone app embeds its Apple Watch app (`PitchPerfectWatch`), which has an App ID and profile of its own. For `pitchperfect` the workflow registers the watch App IDs if they are missing and stores profiles for the production watch app and the private one `/deploy` builds. It also runs by itself when `scripts/release/watch_app_id.rb` changes on `main`; check that run succeeded before the first release with the watch app. Firebase App Distribution provisions its own Ad Hoc profile for the private watch app.
 
 Signing authentication checks repository access before starting Fastlane. Provisioning prefers `MATCH_GIT_BASIC_AUTHORIZATION`, then tries `MATCH_GIT_SSH_KEY`, and requires a successful dry-run push to verify write permission without updating the repository. Production deployment needs only read access and tries SSH first, then HTTPS. A configured but unusable SSH key no longer prevents HTTPS fallback. The HTTPS secret accepts a raw token, `username:token`, or base64 Basic credentials, with an optional `Basic` or `Authorization: Basic` prefix. The helper masks and exports the normalized credentials for Fastlane; subsequent steps must not override them with the original secret.
 
