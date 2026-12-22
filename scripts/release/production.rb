@@ -57,6 +57,12 @@ platform :ios do
     )
     ensure_watch_app_id(identifier) if app == 'pitchperfect'
     match(type: 'appstore', readonly: false, app_identifier: identifiers, api_key: api_key)
+    next unless app == 'pitchperfect'
+
+    # /deploy previews sign readonly too, and embed the private watch app.
+    private_identifier = "#{identifier}.private"
+    ensure_watch_app_id(private_identifier)
+    match(type: 'appstore', readonly: false, app_identifier: [watch_app_identifier(private_identifier)], api_key: api_key)
   end
 
   desc 'Submit one production app with its reviewed metadata and live screenshots'

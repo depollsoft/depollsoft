@@ -115,7 +115,9 @@ Dir.mktmpdir('production-lane-test-') do |directory|
     $calls = []
     $app_ids = []
     2.times { $lanes.fetch([:ios, :provision_production]).call(app: app) }
-    assert($app_ids == (app == 'pitchperfect' ? ['depollsoft.pitchperfect.watchkitapp'] : []), 'Wrong App IDs registered')
+    assert($app_ids == (app == 'pitchperfect' ? %w[depollsoft.pitchperfect.watchkitapp depollsoft.pitchperfect.private.watchkitapp] : []), 'Wrong App IDs registered')
+    provisioned = $calls.select { |call| call.first == :match }.flat_map { |call| call.last[:app_identifier] }.uniq
+    assert(provisioned == (app == 'pitchperfect' ? %w[depollsoft.pitchperfect depollsoft.pitchperfect.widget depollsoft.pitchperfect.watchkitapp depollsoft.pitchperfect.private.watchkitapp] : ['depollsoft.tagmaster']), 'Wrong profiles provisioned')
     [false, true].each do |existing|
       $existing_build = existing
       $store_version = nil

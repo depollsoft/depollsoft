@@ -7,6 +7,12 @@ on:
         type: choice
         options: [tagmaster, pitchperfect]
         required: true
+  # Pitch Perfect's watch app needs App IDs and profiles that deploy lanes may
+  # not create. Provision them when this file lands or changes on main, so the
+  # next release finds them. Provisioning again changes nothing.
+  push:
+    branches: [main]
+    paths: ['scripts/release/watch_app_id.rb']
 permissions:
   contents: read
 jobs:
@@ -18,7 +24,7 @@ jobs:
       group: release-store-ios-signing
       cancel-in-progress: false
     env:
-      RELEASE_APP: ${{ inputs.app }}
+      RELEASE_APP: ${{ inputs.app || 'pitchperfect' }}
       RELEASE_SIGNING_WRITE: 'true'
       FL_SETUP_CI_KEYCHAIN_NAME: depollsoft-signing-${{ github.run_id }}.keychain
       FL_SETUP_CI_SET_DEFAULT_KEYCHAIN: 'false'
