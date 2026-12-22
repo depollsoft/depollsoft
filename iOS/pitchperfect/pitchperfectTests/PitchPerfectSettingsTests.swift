@@ -205,6 +205,9 @@ final class PitchPerfectSettingsPresentationTests: PitchPerfectTestCase {
                 XCTAssertTrue(sheet.elements.contains { ($0.accessibilityLabel ?? "").contains(label) }, label)
             }
             XCTAssertEqual(sheet.label(id: "checkmark"), "Done")
+            // All tabs reuse the same sheet and its scroll position. Leave the
+            // top rows visible for the next tab on small phones.
+            app.resetSettings()
             sheet.tap(id: "checkmark")
             settle { app.topPresented === app.host }
             XCTAssertEqual(app.models.tab, [.pitchPipe, .notes, .keys, .songs][index])
