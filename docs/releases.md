@@ -24,7 +24,7 @@ python3 scripts/release/release.py plan --base origin/main
 
 Omit a platform's version flag to leave it out of the release. `--since` is required for a platform's first release; subsequent preparations use that platform's latest version tag. If the first iOS and Android releases have different baselines, use `--ios-since` and `--android-since`. Baselines must be ancestors of the preparation commit. The shared paths include PitchPerfectLib, depolllib, Android common libraries, and cloud services.
 
-Build numbers default to Unix seconds and can be overridden with `--build`. Confirm they exceed the latest uploaded build, including builds that have not shipped. The helper enforces increasing versions/builds against the previous plan and published tags. Store APIs remain the authority for uploads made outside this system. Production build overrides apply only to the selected Gradle module or Xcode scheme, including Pitch Perfect's iOS widget. Existing private preview numbering is unchanged.
+Build numbers default to Unix seconds and can be overridden with `--build`. Confirm they exceed the latest uploaded build, including builds that have not shipped. The helper enforces increasing versions/builds against the previous plan and published tags. Store APIs remain the authority for uploads made outside this system. Production build overrides apply only to the selected Gradle module or Xcode scheme, including Pitch Perfect's iOS widget and Apple Watch app. Existing private preview numbering is unchanged.
 
 Pitch Perfect Android includes its Wear OS companion. Both use the plan's Android version; the phone uses the plan's build number and the watch uses that number plus one. The next release's phone build must exceed both. Configure the dedicated Wear OS track in Play Console before release: Test and release → Advanced settings → Form factors → Wear OS → Manage → Use a dedicated release track for Wear OS. The lane checks that `wear:production` exists before building. It submits the current watch bundle there first, then submits the phone bundle to `production` without retaining the obsolete 2022 watch bundle. Both track submissions must succeed before the Android release record is published. A partial retry reuses each accepted track release independently.
 
@@ -143,13 +143,19 @@ The workflows reuse the preview credentials:
 - Android: `ANDROID_UPLOAD_KEYSTORE`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, and `PLAY_SERVICE_ACCOUNT_JSON`. The service account accepts raw or base64 JSON and needs production release/listing permissions for both packages.
 - iOS: `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_CONTENT`, `MATCH_PASSWORD`, and `MATCH_GIT_SSH_KEY`. `MATCH_GIT_BASIC_AUTHORIZATION` is the HTTPS fallback.
 
-The private signing repository must contain App Store profiles for `depollsoft.tagmaster`, `depollsoft.pitchperfect`, and `depollsoft.pitchperfect.widget`, with their production entitlements. Deployment lanes use readonly Match. Before the first iOS release, run the one-time provisioning workflow if a profile is missing:
+The private signing repository must contain App Store profiles for `depollsoft.tagmaster`, `depollsoft.pitchperfect`, `depollsoft.pitchperfect.widget`, and `depollsoft.pitchperfect.watchkitapp`, with their production entitlements. Deployment lanes use readonly Match. Before the first iOS release, run the one-time provisioning workflow if a profile is missing:
 
 ```sh
 gh workflow run release-signing.yml -f app=tagmaster
 ```
 
 `Provision production signing` runs only from `main`, creates or repairs profiles for the selected app, and stores them in the encrypted signing repository. It requires a signing-repository credential with write access. It does not upload a binary or release an app. During implementation, the remote signing repository had Pitch Perfect's production app/widget profiles but lacked Tag Master's production profile, so run this for Tag Master after the tooling PR merges.
+
+Pitch Perfect's iPhone app embeds its Apple Watch app (`PitchPerfectWatch`), which has an App ID and profile of its own. Before the first release that contains it:
+
+1. Run `gh workflow run release-signing.yml -f app=pitchperfect`. It registers `depollsoft.pitchperfect.watchkitapp` if it is missing and stores its profile.
+2. For `/deploy` previews, set the `MATCH_FORCE_REGENERATE` Actions secret to `true` for one preview deploy, then clear it. That does the same for `depollsoft.pitchperfect.private.watchkitapp`. Firebase App Distribution registers and provisions the private watch app itself.
+3. Add Apple Watch screenshots to the App Store listing. `capture.py` does not make them yet, and App Store Connect asks for them once a build contains a watch app.
 
 Signing authentication checks repository access before starting Fastlane. Provisioning prefers `MATCH_GIT_BASIC_AUTHORIZATION`, then tries `MATCH_GIT_SSH_KEY`, and requires a successful dry-run push to verify write permission without updating the repository. Production deployment needs only read access and tries SSH first, then HTTPS. A configured but unusable SSH key no longer prevents HTTPS fallback. The HTTPS secret accepts a raw token, `username:token`, or base64 Basic credentials, with an optional `Basic` or `Authorization: Basic` prefix. The helper masks and exports the normalized credentials for Fastlane; subsequent steps must not override them with the original secret.
 

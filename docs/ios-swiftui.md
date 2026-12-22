@@ -299,6 +299,25 @@ Pitch Perfect's tests, beyond the hosted unit suites:
   ports and pass them as `TEST_RUNNER_FIRESTORE_EMULATOR_PORT` and
   `TEST_RUNNER_AUTH_EMULATOR_PORT`.
 
+## Pitch Perfect for Apple Watch
+
+`PitchPerfectWatch` ships inside the iPhone app but runs without it. It copies
+the Wear OS app: a ring of 13 notes, the C–C / F–F range (the crown switches it
+too), notes that sound only while held, chords under several fingers, and the
+readout in the middle.
+
+- `WatchFaceGeometry` lays the ring out and hit-tests it, and
+  `WatchPitchPipeModel` holds the touch rules. Both are tested without a screen.
+- `WatchFaceView` draws the face in a `Canvas`. Touches go to a clear layer of
+  their own: attached to the face itself, the gesture was dropped mid-touch
+  whenever the face changed identity, and its notes stayed on. Lifting every
+  finger, or a cancelled gesture, silences whatever is left.
+- `WatchTonePlayer` synthesizes the pitch-pipe voice. The audio engine stops
+  three seconds after the last note, to save the battery.
+
+The simulator has one pointer, so chords are covered by model tests; check them,
+the sound and the haptics on a watch.
+
 ## Project files
 
 The Xcode projects list files explicitly. Register or remove files with

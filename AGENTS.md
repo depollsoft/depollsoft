@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository. This is the only agent gu
 
 A polyglot monorepo with two mobile apps that share Firebase services, plus a small backend.
 
-- **Pitch Perfect**: a pitch pipe and pitch-training app (Android, Wear OS and iOS).
+- **Pitch Perfect**: a pitch pipe and pitch-training app (Android, Wear OS, iOS and Apple Watch).
 - **Tag Master**: a barbershop tag browsing and teaching app (Android and iOS).
 
 ## Project Structure & Module Organization
@@ -41,6 +41,7 @@ xcodebuild -resolvePackageDependencies -workspace iOS.xcworkspace -scheme pitchp
 xcodebuild -workspace iOS.xcworkspace -scheme pitchperfect -configuration Debug build
 xcodebuild -workspace iOS.xcworkspace -scheme tagmaster -configuration Debug build
 xcodebuild test -workspace iOS.xcworkspace -scheme <scheme> -destination 'platform=iOS Simulator,name=<device>'
+xcodebuild test -workspace iOS.xcworkspace -scheme PitchPerfectWatch -destination 'platform=watchOS Simulator,name=<watch>'
 ```
 
 For fast local iOS iteration:
@@ -89,6 +90,7 @@ npm run deploy  # Deploy to Firebase
 - Both apps adapt to iPhone Duo (outer display, inner display, half folded) through size classes, the window's own geometry and reserved regions, never device checks; idiom checks only keep iPad behaviour (Tag Master's split, no banners). See `docs/iphone-duo.md`.
 - Model layers stay mixed Objective-C and Swift (DPTag, DPNote, DPKey, stores) behind Swift bridging headers.
 - Swift Package Manager supplies Firebase, FirebaseUI, Google Sign-In, the Facebook SDK and Google Mobile Ads.
+- `PitchPerfectWatch` (`iOS/pitchperfect/PitchPerfectWatch`, watchOS 11+) is Pitch Perfect's Apple Watch app, embedded in the iPhone app: the pitch pipe alone, matching the Wear OS app's face and touch rules. It runs without the phone and synthesizes its own notes; of the phone app's code it compiles only `PitchChord.swift`.
 - depolllib holds the shared non-UI pieces: JSON serialization, the file cache, NSString helpers, analytics and `DPAppLog`.
 
 ### Backend
@@ -119,6 +121,7 @@ npm run deploy  # Deploy to Firebase
   - pitchperfect: models are tested directly, and the real controls are driven in-process through the accessibility tree (`iOS/shared/SwiftUITestDriver.swift`). `PitchPerfectScreenCatalogTests` renders every screen state (set `TEST_RUNNER_SCREEN_CATALOG_DIR` to write captures).
   - tagmaster: the hosted `tagmasterTests` bundle tests models directly and drives the real SwiftUI screens and shell through `UIDriver` (`iOS/shared/SwiftUITestDriver.swift`).
   - Both apps' `*UITests` bundles hold only launch metrics, keyboard/rotation/system-sheet cases and `StoreScreenshotTests`. Test CI runs them only on its weekly extended run; release asset capture (`release-assets.yml` through `scripts/release/capture.py`) also runs `StoreScreenshotTests`.
+  - `PitchPerfectWatchTests` covers the watch app's layout, touch rules, readout and tone rendering; Pitch Perfect's CI job runs it. Set `TEST_RUNNER_WATCH_FACE_DIR` to write pictures of the face.
   - pitchperfectlib's tests run in Pitch Perfect's CI job. depolllib has its own tests (`xcodebuild test -scheme depolllib`), which CI doesn't run.
 - **Sync against the Firestore emulators**: `TagListSyncEmulatorTest` (Android, run the class on its own) and `TMListSyncEmulatorTests` (iOS) cover Tag Master's lists against `scripts/firestore-emulator.sh tagmaster` (see `docs/tag-lists.md`). `SongListSyncEmulatorTest` (Android) and `DPSongListSyncEmulatorTests` (iOS; needs a signed build, and an ad-hoc `CODE_SIGN_IDENTITY=-` simulator build is enough) cover Pitch Perfect's set lists against `scripts/firestore-emulator.sh pitchperfect` (see `docs/pitchperfect-set-lists.md`). All of them skip when no emulator is running. The suites and the script honour `FIRESTORE_EMULATOR_HOST` / `FIREBASE_AUTH_EMULATOR_HOST` (iOS test runs take them as `TEST_RUNNER_FIRESTORE_EMULATOR_PORT` / `TEST_RUNNER_AUTH_EMULATOR_PORT`), so the emulators can run on free ports such as `localhost:8180` / `localhost:9199` when 8080 is taken.
 
@@ -144,6 +147,7 @@ npm run deploy  # Deploy to Firebase
 
 ## Gotchas
 
+- Building Pitch Perfect for iOS also builds its watch app, so Xcode needs the watchOS platform (`xcodebuild -downloadPlatform watchOS`). Don't pass `SDKROOT` to `xcodebuild`: it overrides the watch target's SDK too.
 - Run `xcodebuild -resolvePackageDependencies` after changing Swift packages.
 - **FirebaseUI-iOS floor**: both Xcode projects require FirebaseUI 16.2.0 or later, the first release with the fix for firebase/FirebaseUI-iOS#1397. Below it, the sign-in picker crashes as soon as it opens when the iPad apps run on a Mac.
 - Don't log PII; prefer IDs over raw data.
