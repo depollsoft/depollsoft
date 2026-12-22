@@ -315,8 +315,9 @@ final class SongEditorSession {
 final class SongEditorController: UIViewController {
     let session: SongEditorSession
     private let form: UIHostingController<SongEditorView>
-    private let banner = BannerHostView()
+    private var banner: BannerHostView?
     private var bannerHeight: NSLayoutConstraint?
+    private var formBottom: NSLayoutConstraint?
 
     private var isPhone: Bool { traitCollection.userInterfaceIdiom == .phone }
 
@@ -356,7 +357,7 @@ final class SongEditorController: UIViewController {
         form.didMove(toParent: self)
 
         let safe = view.safeAreaLayoutGuide
-        var constraints = [
+        let constraints = [
             backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: view.topAnchor),
@@ -365,28 +366,46 @@ final class SongEditorController: UIViewController {
             form.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             form.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
         ]
-        if isPhone {
+        NSLayoutConstraint.activate(constraints)
+        updateBanner()
+    }
+
+    /// A renewal or refund can arrive while the editor is already open.
+    private func updateBanner() {
+        let show = isPhone && withObservationTracking {
+            AdSubscription.shared.state == .free
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.updateBanner() }
+        }
+        formBottom?.isActive = false
+        banner?.removeFromSuperview()
+        banner = nil
+        bannerHeight = nil
+        let safe = view.safeAreaLayoutGuide
+        if show {
+            let banner = BannerHostView()
+            self.banner = banner
             banner.translatesAutoresizingMaskIntoConstraints = false
             banner.accessibilityElementsHidden = true
             view.addSubview(banner)
             let height = banner.heightAnchor.constraint(equalToConstant: 0)
             bannerHeight = height
-            constraints += [
+            NSLayoutConstraint.activate([
                 banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 banner.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
                 height,
-                form.view.bottomAnchor.constraint(equalTo: banner.topAnchor, constant: -8),
-            ]
-        } else {
-            constraints.append(form.view.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8))
+            ])
         }
-        NSLayoutConstraint.activate(constraints)
+        formBottom = form.view.bottomAnchor.constraint(equalTo: banner?.topAnchor ?? safe.bottomAnchor, constant: -8)
+        formBottom?.isActive = true
     }
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        bannerHeight?.constant = AdBanner.size(width: view.bounds.width, landscape: banner.isLandscape).size.height
+        if let banner {
+            bannerHeight?.constant = AdBanner.size(width: view.bounds.width, landscape: banner.isLandscape).size.height
+        }
         let centred = traitCollection.userInterfaceIdiom == .pad
             || (view.window?.windowScene?.traitCollection.isRegularSpace ?? false)
         if session.model.sheetCentred != centred { session.model.sheetCentred = centred }

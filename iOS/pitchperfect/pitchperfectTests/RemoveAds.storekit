@@ -1,0 +1,40 @@
+{
+  "identifier" : "B5569173",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : {
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "22733763",
+      "localizations" : [],
+      "name" : "Pitch Perfect — Remove Ads",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "1.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6850125715",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Remove banner ads throughout Pitch Perfect.",
+              "displayName" : "Remove Ads",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "depollsoft.pitchperfect.removeads",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Remove Ads",
+          "subscriptionGroupID" : "22733763",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 3, "minor" : 0 }
+}

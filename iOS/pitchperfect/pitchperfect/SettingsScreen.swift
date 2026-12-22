@@ -9,6 +9,7 @@
 import FirebaseAuth
 import FirebaseFunctions
 import ObjectiveC
+import StoreKit
 import SwiftUI
 import UIKit
 
@@ -261,10 +262,14 @@ struct SettingsScreen: View {
     @StateObject private var box = ModelBox(SettingsModel())
     @Environment(\.dismiss) private var dismiss
     @State private var cellHeights = SettingsCellHeights.lastMeasured
+    @State private var selectedOffer: Product?
+    @State private var managingSubscription = false
+    @State private var restoring = false
+    @State private var restoreMessage: String?
 
     var body: some View {
         @Bindable var model = box.model
-        InstrumentPage(showsBanner: UIDevice.current.userInterfaceIdiom == .phone, tableStyle: .grouped) {
+        InstrumentPage(showsBanner: UIDevice.current.userInterfaceIdiom == .phone, offersRemoval: false, tableStyle: .grouped) {
             List {
                 Section {
                     SwitchRow(title: "Toggle Notes", detail: "Notes play until pressed again",
@@ -293,6 +298,20 @@ struct SettingsScreen: View {
                 } header: {
                     PlateHeader("Pitch Pipe").settingsHeader()
                 }
+
+                Section {
+                    if AdSubscription.shared.state == .subscribed {
+                        ActionRow(title: "Manage Subscription", busy: false) { managingSubscription = true }
+                    } else {
+                        if let offer = AdSubscription.shared.offer {
+                            ActionRow(title: "Remove Ads", busy: false) { selectedOffer = offer }
+                        }
+                        ActionRow(title: "Restore Purchases", busy: restoring, action: restorePurchases)
+                    }
+                } header: {
+                    PlateHeader("Subscription").settingsHeader()
+                }
+                .disabled(restoring || AdSubscription.shared.state == .checking)
 
                 Section {
                     ActionRow(title: model.accountTitle, busy: model.signingIn, action: model.logInOrOut)
@@ -370,12 +389,38 @@ struct SettingsScreen: View {
         } message: {
             Text(model.deleteError ?? "")
         }
+        .sheet(item: $selectedOffer) { RemoveAdsSheet(offer: $0) }
+        .manageSubscriptionsSheet(isPresented: $managingSubscription)
+        .alert("Restore Purchases",
+               isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(restoreMessage ?? "")
+        }
         .sheet(isPresented: $model.showingPrivacy, onDismiss: { TelemetryConsent.onDismiss?() }) {
             PrivacyChoicesSheet()
         }
         .signInSheet(isPresented: $model.showingSignIn,
                      onSignIn: model.signedIn(isNewUser:),
                      onDismiss: model.signInDismissed)
+    }
+
+    private func restorePurchases() {
+        guard !restoring else { return }
+        restoring = true
+        Task {
+            defer { restoring = false }
+            do {
+                try await AdSubscription.shared.restore()
+                restoreMessage = AdSubscription.shared.state == .subscribed
+                    ? "Your subscription is restored. Ads are off."
+                    : "No active Remove Ads subscription was found for this Apple Account."
+            } catch StoreKitError.userCancelled {
+                return
+            } catch {
+                restoreMessage = "Couldn’t restore purchases. Check your connection and try again."
+            }
+        }
     }
 }
 

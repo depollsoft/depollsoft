@@ -51,6 +51,7 @@ final class DPAppDelegate: UIResponder, UIApplicationDelegate {
 #endif
         // Keep the ad SDK from replacing Crashlytics signal handlers.
         MobileAds.shared.disableSDKCrashReporting()
+        AdSubscription.shared.start()
         AdConsent.configure()
         AdConsent.onConsentFlowFinished = { [weak self] in self?.offerOptionalLogin() }
         application.registerForRemoteNotifications()
@@ -103,6 +104,10 @@ final class DPAppDelegate: UIResponder, UIApplicationDelegate {
     /// Every activation offers Privacy choices until the user has made them.
     static func sceneDidBecomeActive() {
         guard !isRunningTests, let root = rootController else { return }
+        Task {
+            await AdSubscription.shared.refresh()
+            await AdSubscription.shared.loadOffer()
+        }
         TelemetryConsent.presentIfNeeded(from: root)
     }
 
