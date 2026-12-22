@@ -162,19 +162,29 @@ def clean_abandoned():
         raise RuntimeError('Could not clean abandoned simulators: ' + '; '.join(failures))
 
 
-# Simulator services neither app uses. A stock iOS 27 simulator starts about 260
-# processes, which leaves a 3-vCPU, 14 GiB hosted VM too starved to launch an app.
+# Simulator services neither app nor its tests need. Hosted xcode-27 VMs have 3 vCPUs,
+# 7 GB of memory and no swap, and a stock iOS 27 simulator starts about 260 processes:
+# without this the VM spends its time paging and XCTest may never start. PosterBoard
+# alone launches dozens of wallpaper processes, and chronod the Home Screen's widgets.
+# Leave the Apple Watch pairing services on: without them the first boot never ends.
+# SpringBoard and Maps retry sleepd and navd nonstop when those are missing.
 QUIET_SIMULATOR_SERVICES = tuple('com.apple.' + name for name in '''
-suggestd calaccessd remindd email.maild icloudmailagent
+PosterBoard chronod liveactivitiesd searchd hybridsearchd textunderstandingd
+suggestd calaccessd remindd email.maild icloudmailagent eventkitsyncd addressbooksyncd
 intelligencecontextd intelligenceflowd intelligenceplatformd intelligencetasksd
 knowledgeconstructiond callintelligenced fitnessintelligenced modelcatalogd modelmanagerd
-spotlightknowledged spotlightknowledged.updater photoanalysisd mediaanalysisd mediaanalysisd.service
-siriinferenced siriknowledged siriactionsd
-assistantd assistant_service assistant_cdmd proactiveeventtrackerd biomesyncd
-healthappd healthcontentd healthd healtheventsd healthrecordsd finhealthd activitysharingd
-homed newsd weatherd tipsd triald translationd parsecd parsec-fbf amsengagementd chronod
-bookdatastored gamed gamesaved findmy.findmylocated routined passd geoanalyticsd
+generativeexperiencesd spotlightknowledged spotlightknowledged.updater
+photoanalysisd mediaanalysisd mediaanalysisd.service
+siriinferenced siriknowledged siriactionsd assistantd assistant_service assistant_cdmd
+corespeechd sirittsd voicebankingd proactiveeventtrackerd biomesyncd
+healthappd healthcontentd healthd healtheventsd healthrecordsd finhealthd
+activitysharingd activityawardsd fitcore fitnesscoachingd
+ScreenTimeAgent ScreenTimeSettingsAgent FamilyControlsAgent UsageTrackingAgent
+homed homeeventsd newsd weatherd tipsd triald translationd parsecd parsec-fbf
+bookdatastored gamed gamesaved findmy.findmylocated routined geoanalyticsd carkitd
+financed passd amsengagementd jetpackassetd ap.promotedcontentd
 Maps.mapspushd Maps.mapssyncd Maps.geocorrectiond maps.destinationd
+SafariBookmarksSyncAgent WebBookmarks.webbookmarksd avatarsd sociallayerd peopled tvremoted
 '''.split())
 
 

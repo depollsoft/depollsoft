@@ -175,7 +175,7 @@ jobs:
       # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
       # cleanly shut down simulator template via actions/cache so jobs skip the
       # ~4m first-boot Data Migration. Keep the simulator shut down during
-      # build-for-testing: booting it concurrently with xcodebuild on a 14 GiB /
+      # build-for-testing: booting it concurrently with xcodebuild on a 7 GB /
       # 3-vCPU VM causes heavy memory swap-thrashing that inflates builds from
       # ~2.5m to 9m+.
       - name: Resolve simulator template key
@@ -213,7 +213,7 @@ jobs:
           # pitchperfect.xcscheme builds and tests both pitchperfectTests and
           # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
           # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
-          # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
+          # the 7 GB VM when compiling Firebase/gRPC C++ alongside Swift.
           # Never pass SDKROOT here: it would apply to every target, and the
           # Apple Watch app Pitch Perfect embeds builds for watchOS.
           xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
