@@ -16,9 +16,13 @@ import ios_simulator
 CASE_STARTED = re.compile(r"^Test [Cc]ase '(.+)' started")
 CASE_FINISHED = re.compile(r"^Test [Cc]ase '(.+)' (passed|failed|skipped)(?: on| \()")
 TESTING_STARTED = re.compile(r"^Testing started")
-# The run was stopped because XCTest never began a test, so it says nothing about
-# the tests themselves (EX_TEMPFAIL).
+# XCTest never began a test, so the run says nothing about the tests themselves
+# (EX_TEMPFAIL).
 NEVER_STARTED = 75
+# xcodebuild's status when it cannot run the tests at all: for one, a starved VM's
+# simulator service not answering in time ("Unable to find a device"). Failing
+# tests give 65.
+CANNOT_RUN = 70
 
 
 def _summarize_sample(sample_text, max_lines=30):
@@ -233,7 +237,8 @@ def run(command, *,
         if stopping is not None:
             # A test that began while the command was being stopped still counts.
             return NEVER_STARTED if never_started and not first_test_seen else 1
-        return child.wait(timeout=shutdown_timeout)
+        status = child.wait(timeout=shutdown_timeout)
+        return NEVER_STARTED if status == CANNOT_RUN and not first_test_seen else status
     finally:
         try:
             if child is not None:

@@ -106,6 +106,16 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, status)
                 self.assertIn(expected, result.stdout)
 
+    def test_xcodebuild_giving_up_counts_as_never_started_only_before_the_first_test(self):
+        sys.path.insert(0, str(CI))
+        import ios_run
+        case = "Test Case '-[Example testPass]' started."
+        for line, status, expected in [('Unable to find a device', 70, 75), (case, 70, 70), ('', 65, 65)]:
+            with self.subTest(line=line, status=status):
+                self.assertEqual(ios_run.run(
+                    [sys.executable, '-c', f'print({line!r}, flush=True); raise SystemExit({status})'],
+                    fail_fast=True), expected)
+
     def test_a_slow_xcodebuild_start_does_not_spend_the_startup_budget(self):
         # Silent for longer than the startup budget before "Testing started", as
         # xcodebuild is on a runner still settling after the simulator's first boot.
