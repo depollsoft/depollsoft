@@ -515,6 +515,18 @@ jobs:
                 configuration.build_settings["CURRENT_PROJECT_VERSION"] =
                   ENV.fetch("PRIVATE_BUILD_NUMBER")
               end
+              watch = project.targets.find { |item| item.name == "PitchPerfectWatch" }
+              abort("Missing PitchPerfectWatch target") unless watch
+              watch.build_configurations.each do |configuration|
+                next unless configuration.name == "Release"
+                configuration.build_settings.merge!(
+                  "PRODUCT_BUNDLE_IDENTIFIER" =>
+                    "depollsoft.pitchperfect.private.watchkitapp",
+                  "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon-Private",
+                  "CURRENT_PROJECT_VERSION" => ENV.fetch("PRIVATE_BUILD_NUMBER"),
+                  "WATCH_DISPLAY_NAME" => "Pitch Perfect β",
+                )
+              end
             end
             project.save
           end

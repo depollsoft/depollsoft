@@ -123,7 +123,7 @@ def ios(app, dest):
              '-derivedDataPath', ROOT / 'build/release/DerivedData' / app,
              '-clonedSourcePackagesDirPath', source_packages_path,
              '-only-testing:' + app + 'UITests/StoreScreenshotTests',
-             'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator', f'ARCHS={os.uname().machine}']
+             'CODE_SIGNING_ALLOWED=NO', f'ARCHS={os.uname().machine}']
     if os.environ.get('XCODE_SKIP_PACKAGE_RESOLUTION') == 'true':
         build.extend(['-disableAutomaticPackageResolution', '-skipPackagePluginValidation'])
     cas_path = os.environ.get('XCODE_CAS_PATH', '').strip()

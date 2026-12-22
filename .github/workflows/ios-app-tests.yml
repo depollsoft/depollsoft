@@ -208,13 +208,15 @@ jobs:
           # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
           # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
           # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
+          # Never pass SDKROOT here: it would apply to every target, and the
+          # Apple Watch app Pitch Perfect embeds builds for watchOS.
           xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
             -scheme "$IOS_APP" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
@@ -245,7 +247,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
             -scheme "${IOS_APP}UITests" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
@@ -293,6 +295,28 @@ jobs:
           else
             python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
           fi
+
+      # The watch app is already compiled into the phone build above; its own
+      # bundle takes seconds once the image's watch simulator has booted.
+      - name: Test the Apple Watch app
+        if: inputs.app == 'pitchperfect' && !inputs.extended-ui
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | endswith("watchOS-27-0"))
+             | .value[] | select(.name | contains("40mm"))][0].udid // empty')
+          test -n "$udid" || { echo "No watchOS 27.0 simulator" >&2; exit 1; }
+          xcodebuild test -quiet -jobs 2 \
+            -derivedDataPath DerivedData -workspace iOS.xcworkspace \
+            -clonedSourcePackagesDirPath SourcePackages \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            -scheme PitchPerfectWatch -destination "id=$udid" ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO \
+            -resultBundlePath watch-results.xcresult
+          xcrun xcresulttool get test-results summary --path watch-results.xcresult \
+            | jq -e '{result, passedTests, failedTests, skippedTests}
+                | if .result == "Passed" and .passedTests > 0 then . else error(tostring) end'
 
       - name: Verify actual XCTest results
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'

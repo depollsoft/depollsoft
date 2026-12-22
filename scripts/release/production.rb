@@ -4,6 +4,7 @@ require 'fileutils'
 require 'shellwords'
 require 'tmpdir'
 require_relative 'play_diagnostics'
+require_relative 'watch_app_id'
 
 RELEASE_ROOT = File.expand_path('../..', __dir__)
 
@@ -47,13 +48,14 @@ platform :ios do
     UI.user_error!("Unknown release app: #{app}") unless configs.key?(app)
     identifier = configs.fetch(app).fetch('bundle_id')
     identifiers = [identifier]
-    identifiers << "#{identifier}.widget" if app == 'pitchperfect'
+    identifiers.push("#{identifier}.widget", watch_app_identifier(identifier)) if app == 'pitchperfect'
     api_key = app_store_connect_api_key(
       key_id: ENV.fetch('APP_STORE_CONNECT_API_KEY_ID'),
       issuer_id: ENV.fetch('APP_STORE_CONNECT_API_ISSUER_ID'),
       key_content: ENV.fetch('APP_STORE_CONNECT_API_KEY_CONTENT'),
       is_key_content_base64: false,
     )
+    ensure_watch_app_id(identifier) if app == 'pitchperfect'
     match(type: 'appstore', readonly: false, app_identifier: identifiers, api_key: api_key)
   end
 
@@ -88,7 +90,7 @@ platform :ios do
     ipa = nil
     unless existing_build
       identifiers = [identifier]
-      identifiers << "#{identifier}.widget" if app == 'pitchperfect'
+      identifiers.push("#{identifier}.widget", watch_app_identifier(identifier)) if app == 'pitchperfect'
       match(type: 'appstore', readonly: true, app_identifier: identifiers, api_key: api_key)
       profiles = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
       project = File.join(RELEASE_ROOT, 'iOS', app, "#{app}.xcodeproj")
@@ -99,10 +101,14 @@ platform :ios do
           if app == 'pitchperfect'
             targets << ['PitchPerfectWidget', "#{identifier}.widget",
                         File.join(RELEASE_ROOT, 'iOS/pitchperfect/PitchPerfectWidget/PitchPerfectWidget.entitlements')]
+            # The watch app asks for no entitlements of its own.
+            targets << [WATCH_APP_TARGET, watch_app_identifier(identifier), nil]
           end
           targets.each do |target, bundle, source|
-            entitlements = File.join(directory, "#{target}.entitlements")
-            File.write(entitlements, File.read(source).sub('<string>development</string>', '<string>production</string>'))
+            if source
+              entitlements = File.join(directory, "#{target}.entitlements")
+              File.write(entitlements, File.read(source).sub('<string>development</string>', '<string>production</string>'))
+            end
             update_code_signing_settings(
               path: project, use_automatic_signing: false, team_id: '43AWMS3YJX',
               targets: [target], build_configurations: ['Release'],

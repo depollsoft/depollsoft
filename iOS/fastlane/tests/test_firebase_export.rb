@@ -13,6 +13,10 @@ module UI
 end
 module Spaceship
   module ConnectAPI
+    module BundleId
+      def self.find(identifier) = ($app_ids || []).include?(identifier) ? identifier : nil
+      def self.create(name:, platform:, identifier:) = ($app_ids ||= []) << identifier
+    end
     module Device
       StubDevice = Struct.new(:udid)
       def self.devices_for_platform(platform:, include_mac_in_profiles:)
@@ -84,7 +88,8 @@ Dir.mktmpdir("firebase-lane-test-") do |directory|
     raise "Profiles regenerated needlessly for #{app}" unless $matches.length == 1
     raise "Profiles weren't checked for #{app}" unless $checked.length == 1
     raise "IPA not copied" unless File.exist?(File.join(directory, "build", "#{app}-private.ipa"))
-    expected_count = app == "PitchPerfect" ? 2 : 1
+    expected_count = app == "PitchPerfect" ? 3 : 1
+    raise "Watch App ID not registered once" unless $app_ids == ["depollsoft.pitchperfect.private.watchkitapp"]
     raise "Incorrect profile coverage" unless $profiles.length == expected_count
     raise "Archive wasn't checked first" unless $commands.first.include?("--archive")
     raise "IPA wasn't verified" unless $commands.last.include?("--ipa")

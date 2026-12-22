@@ -86,7 +86,7 @@ def command(suite, destination, products=Path('DerivedData/Build/Products')):
             '-maximum-test-execution-time-allowance', str(case_timeout(suite)),
             *[f'-only-testing:{item}' for item in only],
             *[f'-skip-testing:{item}' for item in skip],
-            'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator']
+            'CODE_SIGNING_ALLOWED=NO']
 
 
 def summarize(directory, expected):
