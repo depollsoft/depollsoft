@@ -5,12 +5,28 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ci'))
+import ios_suites
 from ios_suites import JOBS, SUITES, command, matrix, summarize, suites_in, validate_products, case_timeout
 
 
 class ParallelSuiteTests(unittest.TestCase):
+    def test_only_a_run_that_never_began_a_test_is_retried_and_only_once(self):
+        for statuses, expected, shutdowns in [([0], 0, 0), ([1], 1, 0), ([75, 0], 0, 1),
+                                              ([75, 1], 1, 1), ([75, 75], 75, 1)]:
+            with self.subTest(statuses=statuses), \
+                    patch('ios_suites.command', return_value=['xcodebuild']), \
+                    patch('ios_suites.shutil.rmtree'), \
+                    patch('ios_suites.ios_simulator.shutdown') as shutdown, \
+                    patch('ios_suites.ios_run.run', side_effect=statuses) as run:
+                status = ios_suites.run_suite('tagmaster', 'platform=iOS Simulator,id=owned-device')
+            self.assertEqual((status, run.call_count), (expected, len(statuses)))
+            self.assertEqual(shutdown.call_count, shutdowns)
+            if shutdowns:
+                self.assertEqual(shutdown.call_args.args, ('owned-device',))
+
     def test_apps_partition_all_suites_and_only_optional_ui_is_added(self):
         standard = set(suites_in(matrix()))
         pitch = set(suites_in(matrix(app='pitchperfect')))

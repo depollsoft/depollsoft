@@ -89,9 +89,11 @@ class NativeRunnerTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
     def test_startup_and_individual_test_timeouts(self):
-        for output, launch, expected in [('', .2, 'did not start testing'),
-                                         ('Testing started', 60, 'did not start a test'),
-                                         ("Test Case '-[Example testHang]' started.", 60, 'test budget')]:
+        # Only a run that never began a test reports 75, which allows one retry.
+        for output, launch, expected, status in [
+                ('', .2, 'did not start testing', 75),
+                ('Testing started', 60, 'did not start a test', 75),
+                ("Test Case '-[Example testHang]' started.", 60, 'test budget', 1)]:
             with self.subTest(output=output), tempfile.TemporaryDirectory() as directory:
                 child = f'import time; print({output!r}, flush=True); time.sleep(60)'
                 code = (f'import sys; sys.path.insert(0, {str(CI)!r}); '
@@ -101,7 +103,7 @@ class NativeRunnerTests(unittest.TestCase):
                         'startup_timeout=.2, test_timeout=.2, shutdown_timeout=.2))')
                 result = subprocess.run([sys.executable, '-c', code], capture_output=True,
                                         text=True, timeout=5)
-                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.returncode, status)
                 self.assertIn(expected, result.stdout)
 
     def test_a_slow_xcodebuild_start_does_not_spend_the_startup_budget(self):
