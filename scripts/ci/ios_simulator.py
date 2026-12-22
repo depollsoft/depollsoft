@@ -199,7 +199,9 @@ def disable_background_services(udid):
     path = folder / 'disabled.plist'
     try:
         disabled = plistlib.loads(path.read_bytes()) if path.exists() else {}
-        disabled.update(dict.fromkeys(QUIET_SIMULATOR_SERVICES, True))
+        # Suites that use one of these, such as a Home Screen widget, name it here.
+        keep = os.environ.get('IOS_SIMULATOR_KEEP_SERVICES', '').split()
+        disabled.update((service, service not in keep) for service in QUIET_SIMULATOR_SERVICES)
         folder.mkdir(mode=0o700, exist_ok=True)
         path.write_bytes(plistlib.dumps(disabled))
     except (OSError, ValueError, plistlib.InvalidFileException) as error:

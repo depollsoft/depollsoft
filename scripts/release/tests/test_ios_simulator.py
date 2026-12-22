@@ -251,9 +251,11 @@ class SimulatorCleanupTests(unittest.TestCase):
                 disabled = plistlib.loads(path.read_bytes())
                 self.assertIs(disabled['com.apple.suggestd'], True)
                 self.assertIs(disabled['com.example.kept'], True)
+                self.assertIs(disabled['com.apple.chronod'], False)
                 return subprocess.CompletedProcess(['simctl'], 0, 'Finished', '')
 
-            with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': 'true'}), \
+            with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': 'true',
+                                           'IOS_SIMULATOR_KEEP_SERVICES': 'com.apple.chronod'}), \
                     patch('ios_simulator.SIMULATOR_LAUNCHD_ROOT', Path(directory)), \
                     patch('ios_simulator.subprocess.run', side_effect=bootstatus) as run:
                 boot('owned-device')

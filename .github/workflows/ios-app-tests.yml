@@ -476,6 +476,8 @@ jobs:
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
           IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          # The UI suites press Pitch Perfect's Home Screen widget.
+          IOS_SIMULATOR_KEEP_SERVICES: com.apple.chronod
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
