@@ -16,3 +16,16 @@ enum PitchChord {
         return isSeventh ? barbershopSeventh : nil
     }
 }
+
+/// The musical name for the interval between two chromatic cells.
+enum PitchInterval {
+    private static let names = [
+        "UNISON", "MINOR 2ND", "MAJOR 2ND", "MINOR 3RD",
+        "MAJOR 3RD", "PERFECT 4TH", "TRITONE", "PERFECT 5TH",
+        "MINOR 6TH", "MAJOR 6TH", "MINOR 7TH", "MAJOR 7TH", "OCTAVE",
+    ]
+
+    static func name(between first: Int, and second: Int) -> String {
+        names[min(abs(second - first), names.count - 1)]
+    }
+}
