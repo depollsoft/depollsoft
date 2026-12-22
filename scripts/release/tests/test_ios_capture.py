@@ -49,6 +49,7 @@ class IOSCaptureTests(unittest.TestCase):
             stack.enter_context(patch.object(capture.subprocess, 'check_output', side_effect=['26.2', runtime]))
             uninstall = stack.enter_context(patch.object(capture.subprocess, 'run'))
             stack.enter_context(patch.object(capture, 'run', side_effect=run))
+            watch = stack.enter_context(patch.object(capture, 'watch'))
             stack.enter_context(patch.object(capture, 'run_owned', side_effect=run))
             stack.enter_context(patch.object(capture.time, 'sleep'))
             stack.enter_context(patch.object(capture.ios_simulator, 'allocation', side_effect=nullcontext))
@@ -63,6 +64,7 @@ class IOSCaptureTests(unittest.TestCase):
                 create.assert_not_called()
             else:
                 capture.ios(app, dest)
+                self.assertEqual(watch.call_count, app == 'pitchperfect')
                 self.assertEqual([call.args[0] for call in delete.call_args_list], ['phone', 'tablet'])
                 self.assertTrue(all(call.args[0][:3] == ['xcrun', 'simctl', 'uninstall']
                                     for call in uninstall.call_args_list))
@@ -129,6 +131,60 @@ class IOSCaptureTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(timings[0]['stage'], 'build')
         self.assertFalse(timings[0]['success'])
+
+
+class WatchCaptureTests(unittest.TestCase):
+    def test_runtime_is_the_newest_watchos_the_sdk_supports(self):
+        runtimes = [{'name': f'{name} {version}', 'version': version, 'identifier': f'{name}-{version}',
+                     'isAvailable': available} for name, version, available in
+                    [('watchOS', '26.5', True), ('watchOS', '27.0', True), ('watchOS', '27.3', True),
+                     ('watchOS', '27.1', False), ('iOS', '27.1', True)]]
+        self.assertEqual(capture.watch_runtime('27.1', runtimes), 'watchOS-27.0')
+        with self.assertRaisesRegex(ValueError, 'downloadPlatform watchOS'):
+            capture.watch_runtime('26.0', runtimes)
+
+    def exercise(self, failures):
+        launches = []
+
+        def run(*args, **kwargs):
+            args = list(map(str, args))
+            if 'launch' in args:
+                launches.append((args[-1], kwargs['env']['SIMCTL_CHILD_WATCH_STORE_CELLS']))
+            if 'screenshot' in args:
+                Image.new('RGBA', capture.WATCH_DEVICE[1], 'black').save(args[-1])
+
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+            for name in ('clean_abandoned', 'boot', 'shutdown'):
+                stack.enter_context(patch.object(capture.ios_simulator, name))
+            stack.enter_context(patch.object(capture.ios_simulator, 'allocation', side_effect=nullcontext))
+            stack.enter_context(patch.object(capture.ios_simulator, 'create', return_value='watch'))
+            delete = stack.enter_context(patch.object(capture.ios_simulator, 'delete'))
+            stack.enter_context(patch.object(capture.subprocess, 'run'))
+            stack.enter_context(patch.object(capture, 'run', side_effect=run))
+            stack.enter_context(patch.object(capture, 'watch_runtime'))
+            stack.enter_context(patch.object(capture, 'output', return_value='{"runtimes": []}'))
+            stack.enter_context(patch.object(capture.time, 'sleep'))
+            stack.enter_context(patch.object(capture, 'wait_for_file', side_effect=failures + [None] * 9))
+            try:
+                capture.watch('app', Path(folder), {})
+            finally:
+                delete.assert_called_once_with('watch')
+            for scene in capture.WATCH_SCENES:
+                with Image.open(Path(folder) / capture.watch_screenshot_path(scene)) as image:
+                    self.assertEqual(image.mode, 'RGB')
+        return launches
+
+    def test_captures_every_scene_and_retries_once(self):
+        scenes = list(capture.WATCH_SCENES.values())
+        self.assertEqual(self.exercise([]), scenes)
+        error = capture.NativeCaptureError('never ready')
+        self.assertEqual(self.exercise([error]), scenes[:1] + scenes)
+        with self.assertRaises(capture.NativeCaptureError):
+            self.exercise([error, error])
+
+    def test_abandoned_watch_simulators_are_recognised(self):
+        name = 'Store-pitchperfect-watch-12345678-1234-1234-1234-123456789abc'
+        self.assertTrue(capture.ios_simulator.is_reserved_name(name))
 
 
 class OwnedCommandTests(unittest.TestCase):

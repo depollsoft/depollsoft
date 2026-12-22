@@ -161,7 +161,7 @@ jobs:
           restore-keys: |
             xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-${{ inputs.app }}-
             xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-
-      - name: Capture iPhone and iPad
+      - name: Capture iPhone, iPad and Apple Watch
         if: inputs.platform == 'ios'
         env:
           # Match ios.yml, including when the machine-wide xcode-select differs.

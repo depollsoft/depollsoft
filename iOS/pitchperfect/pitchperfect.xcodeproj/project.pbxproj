@@ -168,6 +168,7 @@
 		DB0D761C8D58B3193BEF022D /* WatchFaceGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */; };
 		B336A0B9E2C0D7AE820B8BD4 /* WatchFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */; };
 		EEB063829AC7EED3F0FC4B2A /* WatchNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */; };
+		EC928FF8498157A4001F801C /* WatchStoreScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */; };
 		F207C8111670B3ED697DBC77 /* WatchPitchPipeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */; };
 		B1B8D2073513062E6488B893 /* WatchTonePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */; };
 		BAB1921E26DE821448105650 /* PitchChord.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABBB00010000000000000001 /* PitchChord.swift */; };
@@ -438,6 +439,7 @@
 		3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFaceGeometry.swift; sourceTree = "<group>"; };
 		ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFaceView.swift; sourceTree = "<group>"; };
 		4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNote.swift; sourceTree = "<group>"; };
+		987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStoreScene.swift; sourceTree = "<group>"; };
 		9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPitchPipeModel.swift; sourceTree = "<group>"; };
 		8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchTonePlayer.swift; sourceTree = "<group>"; };
 		7A80181167652F5AAF04E2CE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -794,6 +796,7 @@
 				3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */,
 				ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */,
 				4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */,
+				987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */,
 				9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */,
 				8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */,
 				7A80181167652F5AAF04E2CE /* Assets.xcassets */,
@@ -1263,6 +1266,7 @@
 				DB0D761C8D58B3193BEF022D /* WatchFaceGeometry.swift in Sources */,
 				B336A0B9E2C0D7AE820B8BD4 /* WatchFaceView.swift in Sources */,
 				EEB063829AC7EED3F0FC4B2A /* WatchNote.swift in Sources */,
+				EC928FF8498157A4001F801C /* WatchStoreScene.swift in Sources */,
 				F207C8111670B3ED697DBC77 /* WatchPitchPipeModel.swift in Sources */,
 				B1B8D2073513062E6488B893 /* WatchTonePlayer.swift in Sources */,
 				BAB1921E26DE821448105650 /* PitchChord.swift in Sources */,

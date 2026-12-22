@@ -11,7 +11,7 @@ import WatchKit
 
 @main
 struct PitchPerfectWatchApp: App {
-    @State private var model = WatchPitchPipeModel(output: WatchTonePlayer()) {
+    @State private var model = WatchPitchPipeModel(output: Self.output) {
         WKInterfaceDevice.current().play(.click)
     }
     @Environment(\.scenePhase) private var scenePhase
@@ -23,6 +23,16 @@ struct PitchPerfectWatchApp: App {
         .onChange(of: scenePhase) { _, phase in
             // A lowered wrist or another app silences the pipe.
             if phase != .active { model.stopAll() }
+            #if DEBUG
+            if phase == .active { Task { await WatchStoreScene.press(on: model) } }
+            #endif
         }
+    }
+
+    private static var output: WatchToneOutput {
+        #if DEBUG
+        if !WatchStoreScene.cells.isEmpty { return WatchStoreScene.SilentOutput() }
+        #endif
+        return WatchTonePlayer()
     }
 }

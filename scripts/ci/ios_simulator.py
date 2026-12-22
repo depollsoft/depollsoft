@@ -16,7 +16,7 @@ import uuid
 
 REGISTRY = Path('/tmp/depollsoft-ios-devices')
 RESERVED_NAME = re.compile(
-    r'(Store-(pitchperfect|tagmaster)-(iphone|ipad)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})'
+    r'(Store-(pitchperfect|tagmaster)-(iphone|ipad|watch)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})'
 )
 
 

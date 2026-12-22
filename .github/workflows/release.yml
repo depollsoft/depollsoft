@@ -139,7 +139,7 @@ jobs:
               ...context.repo, run_id: context.runId, per_page: 100,
             });
             const apps = {pitchperfect: 'Pitch Perfect', tagmaster: 'Tag Master'};
-            const platforms = {ios: 'iPhone and iPad', android: 'Android'};
+            const platforms = {ios: 'iOS', android: 'Android'};
             const rows = JSON.parse(process.env.CAPTURE_MATRIX).include.map(({app, platform}) => {
               const artifact = artifacts.find(item =>
                 item.name === `release-assets-${app}-${platform}` && !item.expired);
