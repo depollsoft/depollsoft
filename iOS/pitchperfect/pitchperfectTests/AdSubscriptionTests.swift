@@ -61,6 +61,8 @@ final class AdSubscriptionTests: PitchPerfectTestCase {
         XCTAssertNil(message)
         XCTAssertEqual(subscription.state, .subscribed)
         XCTAssertFalse(AdConsent.canRequestAds)
+        let presenter = await AdConsent.waitForPresenter()
+        XCTAssertNil(presenter)
 
         let relaunched = AdSubscription()
         await relaunched.refresh()
@@ -124,10 +126,28 @@ final class AdSubscriptionTests: PitchPerfectTestCase {
         XCTAssertFalse(editor.view.subviews.contains { $0 is BannerHostView })
         try session.refundTransaction(identifier: UInt(transaction.id))
         try await waitForStore { self.subscription.state == .free && !banners().isEmpty }
+        // The returning banner puts Restore Purchases below the fold on iPhone SE.
+        if !app.sheet.exists(label: "Restore Purchases") { app.scrollSheetToBottom() }
         try await waitForStore { app.sheet.exists(label: "Remove Ads") && app.sheet.exists(label: "Restore Purchases") }
         ScreenCatalog.capture("remove-ads-settings", window: app.window)
         if UIDevice.current.userInterfaceIdiom == .phone {
             try await waitForStore { editor.view.subviews.contains { $0 is BannerHostView } }
         }
+
+        // A refund while Settings is open must not strand the ad consent flow.
+        var waiting = false
+        var presenter: UIViewController?
+        let pending = Task {
+            waiting = true
+            presenter = await AdConsent.waitForPresenter()
+            waiting = false
+        }
+        defer { pending.cancel() }
+        try await waitForStore { waiting }
+        XCTAssertNil(presenter)
+        app.sheet.tap(id: "checkmark")
+        try await waitForStore { !waiting }
+        XCTAssertTrue(presenter === app.host)
+        XCTAssertNil(app.host.presentedViewController)
     }
 }

@@ -52,18 +52,34 @@ import GoogleMobileAds
             onConsentFlowFinished = nil
             return
         }
-        guard let presenter, presenter.presentedViewController == nil else { return }
         gathering = true
         ConsentInformation.shared.requestConsentInfoUpdate(with: RequestParameters()) { error in
             Task { @MainActor in
-                guard error == nil, allowsAds else {
-                    finish()
+                // A sheet can already be open when access expires, or open
+                // during the request. Keep this one attempt pending in either case.
+                guard let presenter = await waitForPresenter() else {
+                    gathering = false
                     return
                 }
-                try? await ConsentForm.loadAndPresentIfRequired(from: presenter)
+                if error == nil {
+                    try? await ConsentForm.loadAndPresentIfRequired(from: presenter)
+                }
                 finish()
             }
         }
+    }
+
+    /// Recheck the key window after dismissal without retaining the sheet.
+    /// Regaining access cancels the prompt. Activation retries if we went inactive.
+    static func waitForPresenter() async -> UIViewController? {
+        while allowsAds, UIApplication.shared.applicationState == .active, !Task.isCancelled {
+            if let presenter, presenter.viewIfLoaded?.window != nil,
+               presenter.presentedViewController == nil, presenter.transitionCoordinator == nil {
+                return presenter
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return nil
     }
 
     private static func finish() {
