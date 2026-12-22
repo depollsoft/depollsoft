@@ -80,6 +80,12 @@ struct WatchFaceGeometry: Equatable {
                       width: rangeHighRect.width + 2 * rangePad, height: bottom - rangeHighRect.minY)
     }
 
+    /// Where VoiceOver finds the readout: the hole above the range selector.
+    var readoutTarget: CGRect {
+        CGRect(x: center.x - 0.2 * size, y: center.y - 0.2 * size,
+               width: 0.4 * size, height: rangeLowTarget.minY - center.y + 0.2 * size)
+    }
+
     /// Where VoiceOver finds a cell: widened to half the distance to its neighbours.
     func cellTarget(_ index: Int) -> CGRect {
         let half = max(cellRadius, ringRadius * sin(.pi / Double(cellCenters.count)))

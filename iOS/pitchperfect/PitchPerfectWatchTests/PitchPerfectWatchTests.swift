@@ -70,6 +70,11 @@ final class WatchFaceGeometryTests: XCTestCase {
         XCTAssertEqual(geometry.range(at: CGPoint(x: geometry.rangeHighRect.midX, y: geometry.rangeHighRect.midY)), true)
         XCTAssertNil(geometry.range(at: CGPoint(x: geometry.center.x, y: geometry.center.y - 20)))
         for center in geometry.cellCenters { XCTAssertNil(geometry.range(at: center)) }
+        // VoiceOver's readout fills the hole above them.
+        XCTAssertFalse(geometry.readoutTarget.intersects(geometry.rangeLowTarget))
+        for index in geometry.cellCenters.indices {
+            XCTAssertFalse(geometry.readoutTarget.intersects(geometry.cellTarget(index)))
+        }
     }
 }
 
@@ -188,6 +193,14 @@ final class WatchPitchPipeModelTests: XCTestCase {
         XCTAssertEqual(model.readout, .init(names: "D4 F♯4 A4", detail: "3 NOTES"))
         model.touch(4, at: cell(0))
         XCTAssertEqual(model.readout, .init(names: "C4 D4 F♯4 A4", detail: "BARBERSHOP!", isChord: true))
+    }
+
+    func testVoiceOverHearsTheReadout() {
+        XCTAssertEqual(model.spokenReadout, "No notes")
+        model.touch(1, at: cell(9))
+        XCTAssertEqual(model.spokenReadout, "A, octave 4, 440.0 hertz")
+        model.touch(2, at: cell(2))
+        XCTAssertEqual(model.spokenReadout, "D, octave 4, A, octave 4, perfect 5th")
     }
 
     /// Set TEST_RUNNER_WATCH_FACE_DIR to write the face's states as pictures.

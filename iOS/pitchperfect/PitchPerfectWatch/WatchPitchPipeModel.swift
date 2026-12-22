@@ -167,4 +167,12 @@ final class WatchPitchPipeModel {
             return Readout(names: names, detail: "\(cells.count) NOTES")
         }
     }
+
+    /// The readout as VoiceOver says it.
+    var spokenReadout: String {
+        guard let readout else { return "No notes" }
+        let names = sounding.sorted().map { notes[$0].spoken }
+        let detail = readout.detail.replacingOccurrences(of: "Hz", with: "hertz").lowercased()
+        return (names + [detail]).joined(separator: ", ")
+    }
 }

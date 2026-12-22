@@ -131,31 +131,50 @@ private final class EngineHost: @unchecked Sendable {
     private let bank: ToneBank
     private let engine = AVAudioEngine()
     private var connected = false
+    private var sessionIsActive = false
+    /// The stop waiting for the pipe to have been silent long enough.
+    private var idleStop: DispatchWorkItem?
 
     init(bank: ToneBank) { self.bank = bank }
 
     func startIfSounding(failed: @escaping @Sendable () -> Void) {
         queue.async { [self] in
-            guard !bank.isSilent, !engine.isRunning else { return }
+            guard !bank.isSilent else { return }
+            idleStop?.cancel()
+            guard !engine.isRunning else { return }
             do {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback)
                 try session.setActive(true)
+                sessionIsActive = true
                 connect()
                 try engine.start()
             } catch {
                 NSLog("WatchTonePlayer: the audio engine did not start: %@", "\(error)")
+                stop()
                 failed()
             }
         }
     }
 
     func stopIfSilent(after delay: Double) {
-        queue.asyncAfter(deadline: .now() + delay) { [self] in
-            guard bank.isSilent, engine.isRunning else { return }
-            engine.stop()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        queue.async { [self] in
+            // The wait starts over with each silence.
+            idleStop?.cancel()
+            let stop = DispatchWorkItem { [self] in
+                if bank.isSilent { self.stop() }
+            }
+            idleStop = stop
+            queue.asyncAfter(deadline: .now() + delay, execute: stop)
         }
+    }
+
+    /// Gives the audio back, whether or not the engine is still (or ever was) running.
+    private func stop() {
+        engine.stop()
+        guard sessionIsActive else { return }
+        sessionIsActive = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func connect() {

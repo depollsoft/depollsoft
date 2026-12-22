@@ -112,6 +112,13 @@ struct WatchFaceView: View {
                     model.activate(index)
                 }
             }
+            Color.clear
+                .frame(width: geometry.readoutTarget.width, height: geometry.readoutTarget.height)
+                .offset(x: geometry.readoutTarget.minX, y: geometry.readoutTarget.minY)
+                .accessibilityElement()
+                .accessibilityLabel("Sounding")
+                .accessibilityValue(model.spokenReadout)
+                .accessibilityAddTraits(.updatesFrequently)
             element(geometry.rangeLowTarget, label: "Octave range C to C", selected: !model.isHighRange) {
                 model.selectRange(high: false)
             }
