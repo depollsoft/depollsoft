@@ -15,6 +15,7 @@ import uuid
 
 
 REGISTRY = Path('/tmp/depollsoft-ios-devices')
+SIMULATOR_LAUNCHD_ROOT = Path('/private/var/tmp')
 RESERVED_NAME = re.compile(
     r'(Store-(pitchperfect|tagmaster)-(iphone|ipad|watch)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})'
 )
@@ -161,37 +162,44 @@ def clean_abandoned():
         raise RuntimeError('Could not clean abandoned simulators: ' + '; '.join(failures))
 
 
-QUIET_SIMULATOR_DAEMONS = (
-    'com.apple.intelligencecontextd',
-    'com.apple.calaccessd',
-    'com.apple.spotlightknowledged',
-    'com.apple.photoanalysisd',
-    'com.apple.mediaanalysisd',
-    'com.apple.suggestd',
-    'com.apple.siriinferenced',
-)
+# Simulator services neither app uses. A stock iOS 27 simulator starts about 260
+# processes, which leaves a 3-vCPU, 14 GiB hosted VM too starved to launch an app.
+QUIET_SIMULATOR_SERVICES = tuple('com.apple.' + name for name in '''
+suggestd calaccessd remindd email.maild icloudmailagent
+intelligencecontextd intelligenceflowd intelligenceplatformd intelligencetasksd
+knowledgeconstructiond callintelligenced fitnessintelligenced modelcatalogd modelmanagerd
+spotlightknowledged spotlightknowledged.updater photoanalysisd mediaanalysisd mediaanalysisd.service
+siriinferenced siriknowledged siriactionsd
+assistantd assistant_service assistant_cdmd proactiveeventtrackerd biomesyncd
+healthappd healthcontentd healthd healtheventsd healthrecordsd finhealthd activitysharingd
+homed newsd weatherd tipsd triald translationd parsecd parsec-fbf amsengagementd chronod
+bookdatastored gamed gamesaved findmy.findmylocated routined passd geoanalyticsd
+Maps.mapspushd Maps.mapssyncd Maps.geocorrectiond maps.destinationd
+'''.split())
 
 
-def quiet_background_daemons(udid):
-    """Best-effort stop of heavy simulator indexers that starve 3-core CI VMs."""
-    xcrun = os.environ.get('XCRUN', 'xcrun')
-    script = (
-        'for s in "$@"; do '
-        '(launchctl disable "system/$s" 2>/dev/null || true; '
-        'launchctl bootout "system/$s" 2>/dev/null || launchctl remove "$s" 2>/dev/null || true) & '
-        'done; wait'
-    )
+def disable_background_services(udid):
+    """Tell the simulator's launchd, before it boots, to leave those services off.
+
+    launchd reads this file as it starts, so even a first boot is quiet. It lives
+    outside the device's own folder, so neither a cached template nor an erased
+    device carries it: write it before every boot.
+    """
+    folder = SIMULATOR_LAUNCHD_ROOT / f'com.apple.CoreSimulator.SimDevice.{udid}'
+    path = folder / 'disabled.plist'
     try:
-        subprocess.run(
-            [xcrun, 'simctl', 'spawn', udid, '/bin/sh', '-c', script, '_', *QUIET_SIMULATOR_DAEMONS],
-            capture_output=True, text=True, timeout=15,
-        )
-    except (subprocess.SubprocessError, OSError) as error:
-        print(f'Simulator background daemon quieting skipped: {error}', flush=True)
+        disabled = plistlib.loads(path.read_bytes()) if path.exists() else {}
+        disabled.update(dict.fromkeys(QUIET_SIMULATOR_SERVICES, True))
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path.write_bytes(plistlib.dumps(disabled))
+    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+        print(f'Could not turn off simulator background services: {error}', flush=True)
 
 
 def boot(udid):
     xcrun = os.environ.get('XCRUN', 'xcrun')
+    if os.environ.get('IOS_SIMULATOR_QUIET_DAEMONS') == 'true':
+        disable_background_services(udid)
     print(f'Booting test simulator {udid}', flush=True)
     # -b boots a stopped device and also succeeds when it is already running.
     # A fresh iOS 26 device can spend several minutes in LaunchServices
@@ -206,8 +214,6 @@ def boot(udid):
         print('CoreSimulator reported migration errors; native tests will verify readiness', flush=True)
     if result.stderr:
         print(result.stderr, file=sys.stderr, flush=True)
-    if os.environ.get('IOS_SIMULATOR_QUIET_DAEMONS') == 'true':
-        quiet_background_daemons(udid)
 
 
 def shutdown(udid, timeout=30):

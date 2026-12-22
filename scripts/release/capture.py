@@ -190,7 +190,7 @@ def ios(app, dest):
                             '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
                             '--batteryState', 'charged', '--batteryLevel', '100')
                         subprocess.run(['xcrun', 'simctl', 'uninstall', udid, config['bundle_id']],
-                                       check=False, timeout=30)
+                                       check=False, timeout=120)
                         run('xcrun', 'simctl', 'ui', udid, 'appearance', theme)
                         result = work / f'{family}-{theme}-{attempt}.xcresult'
                         # Reuse compiled products while each tour starts with

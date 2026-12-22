@@ -192,6 +192,8 @@ jobs:
 
       - name: Prepare iOS Simulator
         id: build_simulator
+        env:
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
             python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
