@@ -199,6 +199,10 @@ jobs:
             python3 ../scripts/ci/ios_simulator.py
           fi
 
+      - name: Leave the Apple Watch app to its own job
+        if: inputs.app == 'pitchperfect'
+        run: ruby ../scripts/ci/without_watch_app.rb
+
       - name: Build app test targets
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
@@ -296,28 +300,6 @@ jobs:
             python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
           fi
 
-      # The watch app is already compiled into the phone build above; its own
-      # bundle takes seconds once the image's watch simulator has booted.
-      - name: Test the Apple Watch app
-        if: inputs.app == 'pitchperfect' && !inputs.extended-ui
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          udid=$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | endswith("watchOS-27-0"))
-             | .value[] | select(.name | contains("40mm"))][0].udid // empty')
-          test -n "$udid" || { echo "No watchOS 27.0 simulator" >&2; exit 1; }
-          xcodebuild test -quiet -jobs 2 \
-            -derivedDataPath DerivedData -workspace iOS.xcworkspace \
-            -clonedSourcePackagesDirPath SourcePackages \
-            -disableAutomaticPackageResolution -skipPackagePluginValidation \
-            -scheme PitchPerfectWatch -destination "id=$udid" ARCHS=arm64 \
-            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO \
-            -resultBundlePath watch-results.xcresult
-          xcrun xcresulttool get test-results summary --path watch-results.xcresult \
-            | jq -e '{result, passedTests, failedTests, skippedTests}
-                | if .result == "Passed" and .passedTests > 0 then . else error(tostring) end'
-
       - name: Verify actual XCTest results
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
         run: |
@@ -386,6 +368,44 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+
+  # A booted simulator fills one of these VMs, so the watch gets its own.
+  watch:
+    name: Build & test Apple Watch
+    if: inputs.app == 'pitchperfect' && !inputs.extended-ui
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # The watch app uses no packages, but Xcode resolves the whole workspace.
+      - name: Restore resolved SPM checkout
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Test the Apple Watch app
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | endswith("watchOS-27-0"))
+             | .value[] | select(.name | contains("40mm"))][0].udid // empty')
+          test -n "$udid" || { echo "No watchOS 27.0 simulator" >&2; exit 1; }
+          common=(-derivedDataPath DerivedData -workspace iOS.xcworkspace
+            -clonedSourcePackagesDirPath SourcePackages
+            -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation
+            -scheme PitchPerfectWatch -destination "id=$udid" ARCHS=arm64
+            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO)
+          # Build before booting: together they starve the VM.
+          xcodebuild build-for-testing -quiet -jobs 2 "${common[@]}"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test-without-building "${common[@]}" -resultBundlePath watch-results.xcresult
+          xcrun xcresulttool get test-results summary --path watch-results.xcresult \
+            | jq -e '{result, passedTests, failedTests, skippedTests}
+                | if .result == "Passed" and .passedTests > 0 then . else error(tostring) end'
 
   suites:
     name: iOS tests (${{ matrix.job }})

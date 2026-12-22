@@ -281,7 +281,7 @@ class ExpandedCaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, 'watch-01-note'):
                 capture.validate('pitchperfect', 'ios', dest)
             for index, scene in enumerate(capture.WATCH_SCENES):
-                image = Image.new('RGB', capture.WATCH_DEVICE[1], 'black')
+                image = Image.new('RGB', capture.WATCH_SIZE, 'black')
                 ImageDraw.Draw(image).rectangle((0, 0, 200, 200 + index), fill='white')
                 image.save(dest / capture.watch_screenshot_path(scene))
             self.assertEqual(len(capture.validate('pitchperfect', 'ios', dest)),

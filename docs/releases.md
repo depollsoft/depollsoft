@@ -98,7 +98,15 @@ Pitch Perfect Android also requires round and square Wear OS captures. Boot disp
 
 Each watch capture holds the C4 cell so the instrument is shown sounding. The watch images must match the current source and actual display shapes. The Play lane uploads them through `wearScreenshots` and releases the current watch binary on `wear:production`. Watch-specific notes in `apps.json` are exported under the watch build number; phone notes remain the plan's default changelog. Actions creates and captures the watch emulators automatically and deletes each before starting the next device. Wear OS images can require larger partitions than the requested 2 GB; provision sufficient free disk space on capture runners. The workflow never removes host SDKs.
 
-Pitch Perfect iOS captures include its Apple Watch app on a temporary Apple Watch Series 12 (46mm), so a watchOS simulator runtime the selected Xcode supports must be installed. The simulator can press only one note, so debug builds of the watch app hold down the notes named in `WATCH_STORE_CELLS` themselves (`WatchStoreScene.swift`). `WATCH_SCENES` in `capture.py` lists the scenes. They upload with the iPhone and iPad screenshots.
+Pitch Perfect iOS also requires Apple Watch captures. `watch.py` takes them on a temporary Apple Watch Series 12 (46mm), so install a watchOS simulator runtime the selected Xcode supports. Then pass its output to the phone and tablet command:
+
+```sh
+.venv-release/bin/python scripts/release/watch.py --output build/release/watch
+.venv-release/bin/python scripts/release/capture.py --app pitchperfect \
+  --platform ios --watch-source build/release/watch --output build/release/assets/pitchperfect/ios
+```
+
+The simulator can press only one note, so debug builds of the watch app hold down the notes named in `WATCH_STORE_CELLS` themselves (`WatchStoreScene.swift`). Actions runs `watch.py` in a job of its own: a watch and an iPhone simulator together starve a hosted runner. Like the Wear OS captures, the images must match the current source.
 
 Build a gallery for a capture bundle:
 

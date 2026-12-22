@@ -24,11 +24,9 @@ import ios_run
 
 IOS_DEVICES = {'iphone': ('iPhone 17 Pro Max', {(1320, 2868)}),
                'ipad': ('iPad Pro 13-inch (M5)', {(2064, 2752)})}
-# Pitch Perfect's Apple Watch app: the model, its App Store size, and the cells
-# each scene holds down in the C-to-C or F-to-F range. The app has one appearance.
-WATCH_DEVICE = ('Apple Watch Series 12 (46mm)', (416, 496))
-WATCH_BUNDLE = APPS['pitchperfect']['bundle_id'] + '.watchkitapp'
-WATCH_SCENES = {'01-note': ('NO', '9'), '02-chord': ('NO', '0,4,7,10'), '03-f-to-f': ('YES', '0,7')}
+# Pitch Perfect's Apple Watch screenshots, made by watch.py.
+WATCH_SIZE = (416, 496)
+WATCH_SCENES = ('01-note', '02-chord', '03-f-to-f')
 ANDROID_DEVICES = {'phoneScreenshots': ('1080x1920', '420'),
                    'tenInchScreenshots': ('1600x2560', '240')}
 
@@ -113,60 +111,6 @@ def watch_screenshot_path(scene):
     return f'screenshots/en-US/watch-{scene}.png'
 
 
-def watch_runtime(sdk, runtimes):
-    limit = tuple(map(int, sdk.split('.')))[:2]
-    candidates = [(tuple(map(int, item['version'].split('.')))[:2], item['identifier']) for item in runtimes
-                  if item.get('isAvailable') and item['name'].startswith('watchOS')]
-    candidates = [item for item in candidates if item[0] <= limit]
-    if not candidates:
-        raise ValueError('Install a watchOS simulator runtime supported by the selected Xcode '
-                         '(xcodebuild -downloadPlatform watchOS)')
-    return max(candidates)[1]
-
-
-def wait_for_file(path, timeout=90):
-    deadline = time.monotonic() + timeout
-    while not path.exists():
-        if time.monotonic() > deadline:
-            raise NativeCaptureError(f'The watch app never showed its scene: {path}')
-        time.sleep(.5)
-
-
-def watch(app_path, dest, env):
-    """Capture the real watch app. It presses its own notes (WatchStoreScene.swift):
-    simctl can't touch the screen, and the simulator has one finger anyway."""
-    sdk = output('xcrun', '--sdk', 'watchsimulator', '--show-sdk-version')
-    runtime = watch_runtime(sdk, json.loads(output('xcrun', 'simctl', 'list', 'runtimes', '-j'))['runtimes'])
-    with ios_simulator.allocation():
-        ios_simulator.clean_abandoned()
-        udid = ios_simulator.create(f'Store-pitchperfect-watch-{uuid.uuid4()}', WATCH_DEVICE[0], runtime)
-
-    def take(attempt):
-        if attempt:
-            ios_simulator.shutdown(udid)
-            run('xcrun', 'simctl', 'erase', udid, timeout=60)
-        ios_simulator.boot(udid)
-        for scene, (high_range, cells) in WATCH_SCENES.items():
-            # Reinstalling clears the last scene's marker and saved range.
-            subprocess.run(['xcrun', 'simctl', 'uninstall', udid, WATCH_BUNDLE], check=False, timeout=60)
-            run('xcrun', 'simctl', 'install', udid, app_path, timeout=180)
-            run('xcrun', 'simctl', 'launch', udid, WATCH_BUNDLE,
-                '-depollsoft.pitchperfect.isFToF', high_range,
-                env=dict(env, SIMCTL_CHILD_WATCH_STORE_CELLS=cells), timeout=180)
-            data = output('xcrun', 'simctl', 'get_app_container', udid, WATCH_BUNDLE, 'data')
-            wait_for_file(Path(data) / 'Documents/store-scene-ready')
-            target = dest / watch_screenshot_path(scene)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            run('xcrun', 'simctl', 'io', udid, 'screenshot', '--type=png', '--mask=ignored', target, timeout=60)
-            with Image.open(target) as image:
-                image.convert('RGB').save(target)
-
-    try:
-        native_capture('pitchperfect', 'watch', take, simulator=True)
-    finally:
-        ios_simulator.delete(udid)
-
-
 def ios(app, dest):
     config = APPS[app]
     # CoreSimulatorService is shared by this user's runner jobs. Even probing
@@ -219,10 +163,6 @@ def ios(app, dest):
     xcode('build', 'build-for-testing', *jobs, '-destination',
           'generic/platform=iOS Simulator', *build, 'COMPILER_INDEX_STORE_ENABLE=NO',
           env=env, timeout=1500)
-    if app == 'pitchperfect':
-        # The phone build embeds the watch app, so it is already compiled.
-        watch(ROOT / 'build/release/DerivedData' / app /
-              'Build/Products/Debug-watchsimulator/PitchPerfectWatch.app', dest, env)
     with tempfile.TemporaryDirectory(prefix='store-ios-') as temp:
         work = Path(temp)
         for family, (model, _) in IOS_DEVICES.items():
@@ -383,7 +323,7 @@ def validate(app, platform, dest):
             relative = watch_screenshot_path(scene)
             path = dest / relative
             with Image.open(path) as image:
-                if image.format != 'PNG' or image.size != WATCH_DEVICE[1] or image.mode != 'RGB' or max(ImageStat.Stat(image).stddev) < 5:
+                if image.format != 'PNG' or image.size != WATCH_SIZE or image.mode != 'RGB' or max(ImageStat.Stat(image).stddev) < 5:
                     raise ValueError(f'Invalid Apple Watch screenshot: {path}')
             expected[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
         if len({expected[watch_screenshot_path(scene)] for scene in WATCH_SCENES}) != len(WATCH_SCENES):
@@ -411,6 +351,17 @@ def validate(app, platform, dest):
     return expected
 
 
+def copy_evidenced(folder, name, target):
+    """Copy a screenshot another job captured, if it came from this exact source."""
+    source = folder / f'{name}.png'
+    evidence = json.loads((folder / f'{name}.json').read_text())
+    if evidence != {'source_sha': git('rev-parse', 'HEAD'), 'source_fingerprint': fingerprint(),
+                    'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}:
+        raise ValueError(f'Watch screenshot does not match this source: {source}')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', required=True, choices=APPS)
@@ -419,24 +370,24 @@ def main():
     parser.add_argument('--serial', default=os.environ.get('ANDROID_SERIAL', ''))
     parser.add_argument('--validate-only', action='store_true')
     parser.add_argument('--wear-source', type=Path, help='Round and square outputs from wear.py, required for Pitch Perfect Android')
+    parser.add_argument('--watch-source', type=Path, help='Output of watch.py, required for Pitch Perfect iOS')
     args = parser.parse_args()
     dest = args.output.resolve()
     source_sha, source_fingerprint = git('rev-parse', 'HEAD'), fingerprint()
     if not args.validate_only:
         if dest.exists():
             raise ValueError(f'Output already exists; choose a fresh directory: {dest}')
+        if args.app == 'pitchperfect' and args.platform == 'ios':
+            if not args.watch_source:
+                raise ValueError('Pitch Perfect iOS requires --watch-source, the output of watch.py')
+            for scene in WATCH_SCENES:
+                copy_evidenced(args.watch_source, scene, dest / watch_screenshot_path(scene))
         if args.app == 'pitchperfect' and args.platform == 'android':
             if not args.wear_source:
                 raise ValueError('Pitch Perfect Android requires --wear-source with both watch shapes')
             for shape in ('round', 'square'):
-                source = args.wear_source / f'{shape}.png'
-                evidence = json.loads((args.wear_source / f'{shape}.json').read_text())
-                if evidence != {'source_sha': git('rev-parse', 'HEAD'), 'source_fingerprint': fingerprint(),
-                                'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}:
-                    raise ValueError('Wear screenshots do not match this source')
-                target = dest / 'metadata/en-US/images/wearScreenshots' / source.name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+                copy_evidenced(args.wear_source, shape,
+                               dest / f'metadata/en-US/images/wearScreenshots/{shape}.png')
             icon = dest / 'metadata/en-US/images/icon.png'
             icon.parent.mkdir(parents=True, exist_ok=True)
             icons.store('production').save(icon, optimize=True)
