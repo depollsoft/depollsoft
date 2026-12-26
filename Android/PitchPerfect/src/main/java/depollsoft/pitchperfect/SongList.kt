@@ -1,5 +1,8 @@
 package depollsoft.pitchperfect
 
+import android.os.Handler
+import android.os.Looper
+import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -84,18 +87,19 @@ class SongList constructor() {
         homeEdits?.flush()
     }
 
-    fun restore(snapshot: DocumentSnapshot) {
-        @Suppress("UNCHECKED_CAST")
-        val rawSongs = (homeEdits?.pending?.get("songs") ?: snapshot.getField<Any>("songs")!!) as List<Any>
+    /** A missing home snapshot has neutral defaults for fields this owner hasn't edited. */
+    fun restore(snapshot: DocumentSnapshot?) {
+        val rawSongs = homeEdits?.pending?.get("songs") ?: snapshot?.getField<Any>("songs")
         try {
             // Set the guard before changing name: a name change is stored, and storing it
             // unguarded would feed the snapshot straight back into Firestore before the songs
             // have been restored.
             isRestoring.set(true)
-            name = homeEdits?.pending?.get("name") as? String ?: snapshot.getString("name")!!
-            order = snapshot.getLong("order")
+            name = homeEdits?.pending?.get("name") as? String ?: snapshot?.getString("name")
+                ?: if (id == SongsModel.DEFAULT_ID) "Default" else id
+            order = snapshot?.getLong("order")
             val newSongs =
-                rawSongs.map {
+                (rawSongs as? List<*>).orEmpty().map {
                     @Suppress("UNCHECKED_CAST")
                     JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
                 }
@@ -305,9 +309,16 @@ private class HomeEdits(
         private set
     private var busy = false
     private var stopped = false
+    private var retryDelay = 1_000L
 
     fun stop() {
         stopped = true
+        // An explicit account disconnect or seed supersedes this queue. A process
+        // exit doesn't call stop, so the same owner can resume after a restart.
+        if (pending.isNotEmpty()) {
+            pending = emptyMap()
+            save()
+        }
     }
 
     fun enqueue(patch: Map<String, Any>) {
@@ -320,15 +331,18 @@ private class HomeEdits(
         Preferences.set(key, if (pending.isEmpty()) null else JSONObject(pending).toString())
     }
 
-    fun flush(retry: Boolean = true) {
+    private fun Task<*>.writeError() =
+        if (isCanceled) FirebaseFirestoreException.Code.CANCELLED else (exception as? FirebaseFirestoreException)?.code
+
+    fun flush() {
         if (busy || stopped || pending.isEmpty()) return
         busy = true
         val sent = pending
         document.update(sent).addOnCompleteListener { result ->
             if (stopped) return@addOnCompleteListener
-            val code = (result.exception as? FirebaseFirestoreException)?.code
+            val code = result.writeError()
             if (code != FirebaseFirestoreException.Code.NOT_FOUND) {
-                finish(sent, result.isSuccessful, retry)
+                finish(sent, code)
                 return@addOnCompleteListener
             }
 
@@ -338,17 +352,34 @@ private class HomeEdits(
             val initial = mapOf("name" to "Default", "songs" to emptyList<Any>()) + latest
             document.firestore.runTransaction { tx ->
                 if (tx.get(document).exists()) tx.update(document, latest) else tx.set(document, initial)
-            }.addOnCompleteListener { finish(latest, it.isSuccessful, retry) }
+            }.addOnCompleteListener { finish(latest, it.writeError()) }
         }
     }
 
-    private fun finish(sent: Map<String, Any?>, success: Boolean, retry: Boolean) {
+    private fun finish(sent: Map<String, Any?>, error: FirebaseFirestoreException.Code?) {
         if (stopped) return
-        busy = false
-        if (!success) {
-            if (retry) flush(retry = false)
-            return
+        when (error) {
+            FirebaseFirestoreException.Code.ABORTED,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
+            FirebaseFirestoreException.Code.INTERNAL,
+            FirebaseFirestoreException.Code.UNKNOWN,
+            FirebaseFirestoreException.Code.CANCELLED,
+            -> {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    busy = false
+                    flush()
+                }, retryDelay)
+                retryDelay = minOf(retryDelay * 2, 60_000L)
+                return
+            }
+            else -> Unit
         }
+        // Acknowledged or permanently rejected values stop shadowing remote snapshots.
+        // Keep any field the user edited again while the request was in flight.
+        busy = false
+        retryDelay = 1_000L
         pending = pending.filter { (field, value) -> sent[field] != value }
         save()
         flush()

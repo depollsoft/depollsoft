@@ -265,9 +265,13 @@ both platforms for when it grows one.
 - Reorder is committed on drop, never per step.
 - Only unconfirmed edits to My Songs are saved separately in local preferences
   under `depollsoft.pitchperfect.PendingHome.<owner document path>`. Both
-  clients send one update at a time, keep the newest edit to each field,
-  remove acknowledged fields and resume pending work on reattachment. If an
-  edit reaches a missing home document, a transaction rechecks existence,
+  clients send one update at a time, keep the newest edit to each field and
+  resume pending work for the same account after an offline relaunch. Transient
+  failures retry with exponential delays up to one minute. An acknowledgment
+  or permanent rejection clears only the submitted field values that have not
+  changed again. Explicit sign-out, switching owners or seeding replaces the
+  app's pending queue. This does not cancel writes already handed to Firestore.
+  If an edit reaches a missing home document, a transaction rechecks existence,
   then updates just the edited fields or creates a complete document using
   `Default` and an empty song array for missing fields.
 - While a Firestore snapshot is being applied, no write goes back (the

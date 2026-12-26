@@ -348,7 +348,7 @@ class SongsModel private constructor() {
         store: Boolean,
         remoteWins: Boolean = !store,
     ) {
-        if (attachment.isConnectedTo(uid, allListeners.isNotEmpty())) {
+        if (this.userDoc == userDoc && attachment.isConnectedTo(uid, allListeners.isNotEmpty())) {
             if (store) {
                 pruneOnServerSnapshot = false
                 storeAll()
@@ -455,7 +455,10 @@ class SongsModel private constructor() {
 
     private fun replaceMissingHome(lists: Map<String, SongList>): Map<String, SongList> {
         val previous = lists[DEFAULT_ID]
-        if (previous?.hasPendingHomeEdits() == true) return lists
+        if (previous?.hasPendingHomeEdits() == true) {
+            previous.restore(null)
+            return lists
+        }
         previous?.discardLocally()
         val home = newDefaultList()
         home.setParent(userDoc)
@@ -474,6 +477,8 @@ class SongsModel private constructor() {
     }
 
     fun storeAll() {
+        // An explicit account seed replaces all fields, including any earlier pending edits.
+        userDoc?.let { defaultSongList.setParent(it) }
         songLists.values.forEach {
             it.storeValue()
         }

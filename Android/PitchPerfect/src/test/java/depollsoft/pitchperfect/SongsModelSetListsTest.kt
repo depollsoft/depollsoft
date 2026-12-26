@@ -1,6 +1,10 @@
 package depollsoft.pitchperfect
 
+import android.os.Looper
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.EventListener
 import com.google.firebase.firestore.ListenerRegistration
@@ -24,6 +28,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.TimeUnit
 import org.robolectric.annotation.Config
 
 /**
@@ -310,6 +316,72 @@ class SongsModelSetListsTest {
         model.restoreList(list)
         assertFalse(model.songLists.containsKey(id))
         next[id]?.let { Mockito.verifyNoInteractions(it) }
+    }
+
+    @Test
+    fun rejectedHomeFieldDoesNotHideTheNextRemoteValueOrDiscardANewerEdit() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        val first = TaskCompletionSource<Void>()
+        Mockito.doReturn(first.task, Tasks.forResult<Void>(null)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Rejected"
+        model.defaultSongList.name = "Newer"
+        first.setException(failure)
+        shadowOf(Looper.getMainLooper()).idle()
+        Mockito.verify(doc).update(mapOf("name" to "Newer"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+
+        Mockito.doReturn(Tasks.forException<Void>(failure)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Rejected again"
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+        assertNull(Preferences.get<String?>("depollsoft.pitchperfect.PendingHome.users/owner"))
+        Mockito.verify(doc).update(mapOf("name" to "Rejected again"))
+    }
+
+    @Test
+    fun cancelledHomeWriteRemainsPendingUntilADelayedRetrySucceeds() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        Mockito.doReturn(Tasks.forCanceled<Void>(), Tasks.forResult<Void>(null))
+            .`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Cancelled"
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        assertTrue(model.defaultSongList.hasPendingHomeEdits())
+        looper.idleFor(2, TimeUnit.SECONDS)
+        Mockito.verify(doc, Mockito.times(2)).update(mapOf("name" to "Cancelled"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+    }
+
+    @Test
+    fun aPendingNameAloneDoesNotRetainAnotherOwnersSongsOnAMissingHome() {
+        model.defaultSongList.addSong(song("Previous owner"))
+        Preferences.set("depollsoft.pitchperfect.PendingHome.users/owner", """{"name":"Pending"}""")
+        val owner = Mockito.mock(DocumentReference::class.java)
+        val lists = Mockito.mock(CollectionReference::class.java)
+        Mockito.`when`(owner.path).thenReturn("users/owner")
+        Mockito.`when`(owner.collection("songLists")).thenReturn(lists)
+        Mockito.`when`(lists.document("default")).thenReturn(Mockito.mock(DocumentReference::class.java))
+        model.defaultSongList.setParent(owner)
+        model.defaultSongList.restore(null)
+        assertEquals("Pending", model.defaultSongList.name)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+    }
+
+    @Test
+    fun transientHomeFailuresBackOffAndRecoverWithoutAnotherEdit() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = Tasks.forException<Void>(
+            FirebaseFirestoreException("Offline", FirebaseFirestoreException.Code.UNAVAILABLE),
+        )
+        Mockito.doReturn(failure, failure, Tasks.forResult<Void>(null)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Queued"
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        Mockito.verify(doc).update(mapOf("name" to "Queued"))
+        looper.idleFor(10, TimeUnit.SECONDS)
+        Mockito.verify(doc, Mockito.times(3)).update(mapOf("name" to "Queued"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
     }
 
     @Test

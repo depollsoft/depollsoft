@@ -292,6 +292,34 @@ class SongListSyncEmulatorTest {
     }
 
     @Test
+    fun rapidSignOutCannotReplayAnAcknowledgedEditOverAnotherDevicesNewerSong() {
+        val store = localStore!!
+        val home = model.defaultSongList
+        home.addSong(song("First"))
+        model.detachFromFirestore() // The completion is still enqueued on the main looper.
+        await(store.waitForPendingWrites())
+        val remote = remoteLists.document(SongsModel.DEFAULT_ID)
+        await(remote.update("songs", listOf(serializedSong("Newer"))))
+        model.attachToFirestore(store.document("users/$uid"), uid, store = false)
+        await(store.waitForPendingWrites())
+        assertEquals(listOf("Newer"), songNames(remoteLists().getValue(SongsModel.DEFAULT_ID)))
+        pumpUntil("newest song to reach the local list") { model.defaultSongList.songs.firstOrNull()?.name == "Newer" }
+    }
+
+    @Test
+    fun explicitAccountSeedSupersedesAnOldQueue() {
+        val owner = localStore!!.document("users/$uid")
+        val key = "depollsoft.pitchperfect.PendingHome.users/$uid"
+        model.detachFromFirestore()
+        Preferences.set(key, """{"name":"Stale"}""")
+        model.defaultSongList.name = "Explicit"
+        model.attachToFirestore(owner, uid, store = true)
+        await(localStore!!.waitForPendingWrites())
+        assertEquals("Explicit", remoteLists().getValue(SongsModel.DEFAULT_ID)["name"])
+        assertNull(Preferences.get<String?>(key))
+    }
+
+    @Test
     fun firstRenameAfterSigningInWithNoHomeDocumentCreatesACompleteOne() {
         model.detachFromFirestore()
         await(remoteLists.document(SongsModel.DEFAULT_ID).delete())
@@ -368,10 +396,14 @@ class SongListSyncEmulatorTest {
                 home.name = "Second"
                 home.addSong(song("B"))
                 if (reopen) {
-                    // Discard the live objects and recover the pending fields from SharedPreferences.
+                    // A process exit doesn't run sign-out. Preserve its on-disk queue across
+                    // teardown, then recreate every list and reconnect as the same owner.
+                    val onDisk = requireNotNull(Preferences.get<String?>(pendingKey))
                     resetLists()
-                    model.attachToFirestore(store.document("users/$uid"), uid, store = false)
+                    Preferences.set(pendingKey, onDisk)
                 }
+                // A repeated attachment for this owner must also preserve the in-flight edit.
+                model.attachToFirestore(store.document("users/$uid"), uid, store = false)
             } finally {
                 await(store.enableNetwork())
             }

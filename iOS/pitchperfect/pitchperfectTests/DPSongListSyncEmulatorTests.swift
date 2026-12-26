@@ -296,6 +296,42 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         XCTAssertEqual(restored?.get("name") as? String, "Default")
     }
 
+    func testRapidSignOutCannotReplayAnEditOverANewerRemoteSong() {
+        let home = model.defaultSongList
+        home.addSong(song("First"))
+        home.storeValue()
+        model.detachFromFirestore() // The completion is still enqueued on the main thread.
+        awaitError("let the original write land") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        write(home.id, ["songs": [DPJsonSerializer.serialize(song("Newer"))]])
+        model.attachToFirestore(userDoc: localDoc, store: false)
+        awaitError("flush local writes") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertEqual(titles(awaitList(home.id) { $0.exists }), ["Newer"])
+        spinUntil("receive the other device's song", timeout: 3) { self.model.defaultSongList.songs.first?.name == "Newer" }
+    }
+
+    func testExplicitSeedSupersedesAnOldQueue() {
+        model.detachFromFirestore()
+        let key = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
+        UserDefaults.standard.set(["name": "Stale"], forKey: key)
+        model.defaultSongList.name = "Explicit"
+        model.attachToFirestore(userDoc: localDoc, store: true)
+        awaitError("flush explicit seed") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertEqual(awaitList("default") { $0.exists }?.get("name") as? String, "Explicit")
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+    }
+
+    func testPermanentlyRejectedWriteStopsMaskingRemoteFields() {
+        // This demo-only path is intentionally outside the emulator's allowed user tree.
+        let denied = localDoc.firestore.document("denied/fixture")
+        let key = "depollsoft.pitchperfect.PendingHome.\(denied.path)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        model.defaultSongList.setParent(userRef: denied)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Rejected"))
+        spinUntil("discard a denied write", timeout: 3) { UserDefaults.standard.object(forKey: key) == nil }
+        write("default", ["name": "Remote"])
+        spinUntil("accept the remote name", timeout: 3) { self.model.defaultSongList.name == "Remote" }
+    }
+
     func testFirstRenameAfterSigningInWithNoHomeDocumentCreatesACompleteOne() throws {
         model.detachFromFirestore()
         let home = model.defaultSongList
@@ -326,6 +362,18 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         let updated = awaitList(original.id) { $0.exists }
         XCTAssertEqual(updated?.get("name") as? String, "Updated name")
         XCTAssertEqual(titles(updated), ["New elsewhere"])
+    }
+
+    func testPendingNameOnAMissingHomeDoesNotKeepAnotherOwnersSongs() {
+        model.detachFromFirestore()
+        let key = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
+        UserDefaults.standard.set(["name": "Pending"], forKey: key)
+        let home = model.defaultSongList
+        home.addSong(song("Previous owner"))
+        home.setParent(userRef: localDoc)
+        home.restore(snapshot: nil)
+        XCTAssertEqual(home.name, "Pending")
+        XCTAssertTrue(home.songs.isEmpty)
     }
 
     func testExistingOwnerWithoutMySongsGetsNoPreviousOwnersSongsOrName() throws {
@@ -373,15 +421,19 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         XCTAssertTrue(model.renameList(home, to: "Second"))
         home.addSong(song("B"))
         home.storeValue()
+        let pending = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
         if reopen {
+            // Restore the on-disk queue that would remain after a process exit without sign-out.
+            let onDisk = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: pending))
             model.detachFromFirestore()
+            UserDefaults.standard.set(onDisk, forKey: pending)
             model = DPSongsModel()
-            model.attachToFirestore(userDoc: localDoc, store: false)
         }
+        // A repeated attachment for this owner must also preserve the in-flight edit.
+        model.attachToFirestore(userDoc: localDoc, store: false)
         awaitError("resume sync") { store.enableNetwork(completion: $0) }
         let doc = awaitList(home.id) { ($0.get("name") as? String) == "Second" && self.titles($0) == ["A", "B"] }
         XCTAssertTrue(try XCTUnwrap(doc).exists)
-        let pending = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
         spinUntil("home edits to be acknowledged") { UserDefaults.standard.object(forKey: pending) == nil }
         XCTAssertEqual(model.defaultSongList.songs.map(\.name), ["A", "B"])
     }

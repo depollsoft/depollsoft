@@ -133,6 +133,13 @@ public struct DPAddableSongs {
     /// dropped, exactly as the account's default list has always replaced the
     /// local one.
     public func attachToFirestore(userDoc: DocumentReference, store: Bool, remoteWins: Bool) {
+        if self.userDoc == userDoc, !allListeners.isEmpty {
+            if store {
+                pruneOnServerSnapshot = false
+                storeAll()
+            }
+            return
+        }
         if self.userDoc != nil { detachFromFirestore() }
         self.userDoc = userDoc
         pruneOnServerSnapshot = remoteWins && !store
@@ -214,7 +221,10 @@ public struct DPAddableSongs {
 
     private func replaceMissingHome() {
         let previous = songLists[Self.defaultListId]
-        if previous?.homeEdits?.pending.isEmpty == false { return }
+        if let previous, previous.homeEdits?.pending.isEmpty == false {
+            previous.restore(snapshot: nil)
+            return
+        }
         previous?.discardLocally()
         let home = DPSongList(id: Self.defaultListId, name: "Default")
         home.setParent(userRef: userDoc)
@@ -263,6 +273,8 @@ public struct DPAddableSongs {
     }
 
     @objc public func storeAll() {
+        // An explicit account seed supersedes pending updates. Snapshot writes are local only.
+        if !applyingSnapshot, let userDoc { defaultSongList.setParent(userRef: userDoc) }
         for songList in self.songLists {
             songList.value.store(remote: applyingSnapshot ? .localOnly : .create)
         }
@@ -579,11 +591,12 @@ public struct DPAddableSongs {
         }
     }
 
-    func restore(snapshot: DocumentSnapshot) {
-        self.name = (homeEdits?.pending["name"] ?? snapshot.get("name")) as? String ?? self.id
-        self.order = (snapshot.get("order") as? NSNumber)?.intValue
+    /// A missing home snapshot has neutral defaults for fields this owner hasn't edited.
+    func restore(snapshot: DocumentSnapshot?) {
+        self.name = (homeEdits?.pending["name"] ?? snapshot?.get("name")) as? String ?? (snapshot == nil ? "Default" : id)
+        self.order = (snapshot?.get("order") as? NSNumber)?.intValue
 
-        let serializedSongs = (homeEdits?.pending["songs"] ?? snapshot.get("songs")) as? [[AnyHashable: Any]] ?? []
+        let serializedSongs = (homeEdits?.pending["songs"] ?? snapshot?.get("songs")) as? [[AnyHashable: Any]] ?? []
         self.songs = serializedSongs.compactMap {
             DPJsonSerializer.deserializeDictionary($0) as? DPPitchedSong
         }
@@ -619,6 +632,7 @@ public struct DPAddableSongs {
     }
 
     func setParent(userRef: DocumentReference?) {
+        homeEdits?.clear()
         self.reference = userRef?.collection("songLists").document(self.id)
         if id == DPSongsModel.defaultListId, let userRef, let reference {
             homeEdits = HomeEdits(document: reference, owner: userRef.path)
@@ -685,12 +699,19 @@ private final class HomeEdits {
     private let document: DocumentReference
     private let key: String
     private var busy = false
+    private var retryDelay: TimeInterval = 1
     private(set) var pending: [String: Any]
 
     init(document: DocumentReference, owner: String) {
         self.document = document
         key = "depollsoft.pitchperfect.PendingHome.\(owner)"
         pending = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+    }
+
+    func clear() {
+        // Explicit disconnect and seeding discard the old queue. A process exit
+        // doesn't call clear, so the same owner can resume after a restart.
+        if !pending.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     func enqueue(_ patch: [String: Any]) {
@@ -703,7 +724,7 @@ private final class HomeEdits {
         UserDefaults.standard.set(pending.isEmpty ? nil : pending, forKey: key)
     }
 
-    func flush(retry: Bool = true) {
+    func flush() {
         guard !busy, !pending.isEmpty else { return }
         busy = true
         let sent = pending
@@ -711,7 +732,7 @@ private final class HomeEdits {
             guard let self else { return }
             guard let failure = error as NSError?, failure.domain == FirestoreErrorDomain,
                   failure.code == FirestoreErrorCode.notFound.rawValue else {
-                self.finish(sent, success: error == nil, retry: retry)
+                self.finish(sent, error: error)
                 return
             }
 
@@ -733,17 +754,28 @@ private final class HomeEdits {
                 }
                 return nil
             }, completion: { [weak self] _, error in
-                self?.finish(latest, success: error == nil, retry: retry)
+                self?.finish(latest, error: error)
             })
         }
     }
 
-    private func finish(_ sent: [String: Any], success: Bool, retry: Bool) {
-        busy = false
-        guard success else {
-            if retry { flush(retry: false) }
-            return
+    private func finish(_ sent: [String: Any], error: Error?) {
+        if let error = error as NSError?, error.domain == FirestoreErrorDomain,
+           let code = FirestoreErrorCode.Code(rawValue: error.code) {
+            switch code {
+            case .aborted, .deadlineExceeded, .unavailable, .resourceExhausted, .internal, .unknown, .cancelled:
+                DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
+                    self?.busy = false
+                    self?.flush()
+                }
+                retryDelay = min(retryDelay * 2, 60)
+                return
+            default: break
+            }
         }
+        // Drop acknowledged and permanently rejected values, preserving any newer edits.
+        busy = false
+        retryDelay = 1
         pending = pending.filter { (sent[$0.key] as? NSObject)?.isEqual($0.value) != true }
         save()
         flush()
