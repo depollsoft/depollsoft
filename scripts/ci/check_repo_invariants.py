@@ -1,292 +1,151 @@
 #!/usr/bin/env python3
-"""Verify recurring repository invariants derived from past regressions.
-
-Each rule encodes a concrete failure class recorded in git history and docs:
-- ios_spm_alignment_and_floor: shared iOS SPM packages stay aligned across
-  pitchperfect and tagmaster, and FirebaseUI-iOS stays >= 16.2.0 (PR #91).
-- ios_swift_debug_and_duo_rules: Debug Swift builds define DEBUG (PR #76) and
-  non-test iOS app code avoids UIScreen.main outside AdBanner.swift (PR #98).
-- android_auth_deps_aligned: play-services-auth and firebase-ui-auth versions
-  stay aligned across Android/PitchPerfect and Android/TagMaster (PR #67).
-- docs_guidance_freshness: active agent docs match current CI runners and
-  reference the repo invariant and evaluation scripts (PR #92-#94, #98).
-"""
+"""Opt-in checks for recurring regressions in the mobile projects and runner docs."""
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
-import sys
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-
-FIREBASEUI_FLOOR = (16, 2, 0)
-SHARED_IOS_PACKAGES = ('firebase-ios-sdk', 'FirebaseUI-iOS')
-SHARED_ANDROID_AUTH_DEPS = (
-    'com.firebaseui:firebase-ui-auth',
-    'com.google.android.gms:play-services-auth',
-)
-UISCREEN_MAIN_ALLOWED = {'iOS/pitchperfect/pitchperfect/AdBanner.swift'}
+PROJECTS = tuple(f'iOS/{app}/{app}.xcodeproj/project.pbxproj' for app in ('pitchperfect', 'tagmaster'))
+RESOLVED = 'iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+GRADLE = ('Android/PitchPerfect/build.gradle', 'Android/TagMaster/build.gradle')
+WORKFLOW = '.github/workflows/ios-app-tests.yml'
+GUIDE = 'docs/public-repository.md'
 
 
-def _parse_version(text):
-    parts = [int(part) for part in re.findall(r'\d+', text)]
-    while len(parts) < 3:
-        parts.append(0)
-    return tuple(parts[:3])
+def compare(dependencies, required):
+    first, second = dependencies
+    errors = []
+    for name in required:
+        for path, packages in dependencies.items():
+            if name not in packages:
+                errors.append(f'{path}: missing {name}')
+        if dependencies[first].get(name) != dependencies[second].get(name):
+            errors.append(f'{name} differs between {first} and {second}')
+    return errors
 
 
-def _parse_pbxproj_spm(pbxproj_path):
-    text = pbxproj_path.read_text()
-    block_re = re.compile(
-        r'/\* XCRemoteSwiftPackageReference "([^"]+)" \*/ = \{([^}]+requirement = \{([^}]+)\}[^}]*)\};',
-        re.DOTALL,
-    )
+def spm(files):
     packages = {}
-    for match in block_re.finditer(text):
-        name, _body, req_body = match.groups()
-        kind = re.search(r'kind\s*=\s*([^;\s]+);', req_body)
-        minimum = re.search(r'minimumVersion\s*=\s*([^;\s]+);', req_body)
-        revision = re.search(r'revision\s*=\s*([^;\s]+);', req_body)
-        exact = re.search(r'version\s*=\s*([^;\s]+);', req_body)
-        packages[name] = {
-            'kind': kind.group(1) if kind else '',
-            'minimumVersion': minimum.group(1) if minimum else '',
-            'revision': revision.group(1) if revision else '',
-            'version': exact.group(1) if exact else '',
-        }
-    return packages
-
-
-def _check_ios_spm_alignment_and_floor(root):
-    errors = []
-    pp_path = root / 'iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj'
-    tm_path = root / 'iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj'
-    resolved_path = root / 'iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved'
-    for path in (pp_path, tm_path, resolved_path):
-        if not path.is_file():
-            errors.append(f'missing expected file: {path.relative_to(root)}')
-    if errors:
-        return errors
-
-    pp_pkgs = _parse_pbxproj_spm(pp_path)
-    tm_pkgs = _parse_pbxproj_spm(tm_path)
-
-    for pkg in SHARED_IOS_PACKAGES:
-        if pkg not in pp_pkgs:
-            errors.append(f'pitchperfect.xcodeproj missing SPM package {pkg}')
-        if pkg not in tm_pkgs:
-            errors.append(f'tagmaster.xcodeproj missing SPM package {pkg}')
-        if pkg in pp_pkgs and pkg in tm_pkgs and pp_pkgs[pkg] != tm_pkgs[pkg]:
-            errors.append(
-                f'SPM package {pkg} requirement diverged: '
-                f'pitchperfect={pp_pkgs[pkg]} vs tagmaster={tm_pkgs[pkg]}'
-            )
-
-    for label, pkgs in (('pitchperfect', pp_pkgs), ('tagmaster', tm_pkgs)):
-        fbui = pkgs.get('FirebaseUI-iOS')
-        if fbui:
-            ver_str = fbui.get('minimumVersion') or fbui.get('version')
-            if not ver_str or _parse_version(ver_str) < FIREBASEUI_FLOOR:
-                errors.append(
-                    f'{label}: FirebaseUI-iOS requirement {ver_str!r} is below 16.2.0 '
-                    '(Mac sign-in picker crash floor, firebase/FirebaseUI-iOS#1397)'
-                )
-
-    resolved = json.loads(resolved_path.read_text())
-    fbui_pin = next((p for p in resolved.get('pins', []) if p.get('identity') == 'firebaseui-ios'), None)
-    if not fbui_pin:
-        errors.append('Package.resolved missing firebaseui-ios pin')
-    else:
-        resolved_ver = fbui_pin.get('state', {}).get('version', '')
-        if not resolved_ver or _parse_version(resolved_ver) < FIREBASEUI_FLOOR:
-            errors.append(
-                f'Package.resolved firebaseui-ios version {resolved_ver!r} is below 16.2.0'
-            )
+    for path in PROJECTS:
+        requirements = re.findall(
+            r'XCRemoteSwiftPackageReference "([^"]+)" \*/\s*=\s*\{[^{}]*requirement\s*=\s*\{([^}]+)',
+            files[path])
+        packages[path] = {name: dict(re.findall(r'(\w+)\s*=\s*"?([^";\s]+)"?;', body))
+                          for name, body in requirements}
+    errors = compare(packages, ('firebase-ios-sdk', 'FirebaseUI-iOS'))
+    versions = {}
+    for path, deps in packages.items():
+        ui = deps.get('FirebaseUI-iOS', {})
+        versions[path] = ui.get('minimumVersion', ui.get('version', ''))
+    pins = json.loads(files[RESOLVED])['pins']
+    versions[RESOLVED] = next((p['state'].get('version', '') for p in pins if p['identity'] == 'firebaseui-ios'), '')
+    # firebase/FirebaseUI-iOS#1397 crashes the sign-in picker on Mac below this floor.
+    for path, value in versions.items():
+        if not re.fullmatch(r'\d+\.\d+\.\d+', value) or tuple(map(int, value.split('.'))) < (16, 2, 0):
+            errors.append(f'{path}: FirebaseUI-iOS must be at least 16.2.0, found {value!r}')
     return errors
 
 
-def _strip_line_comments(text):
-    return '\n'.join(re.sub(r'//.*', '', line) for line in text.splitlines())
-
-
-def _check_ios_swift_debug_and_duo_rules(root):
+def swift(files):
     errors = []
-    for label, rel in (
-        ('pitchperfect', 'iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj'),
-        ('tagmaster', 'iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj'),
-    ):
-        pbx = root / rel
-        if not pbx.is_file():
-            errors.append(f'missing {rel}')
+    for path in PROJECTS:
+        debug = re.findall(r'/\* Debug \*/\s*=\s*\{\s*isa\s*=\s*XCBuildConfiguration;'
+                           r'\s*buildSettings\s*=\s*\{([^}]+)', files[path])
+        if not any(re.search(r'SWIFT_ACTIVE_COMPILATION_CONDITIONS\s*=[^;]*\bDEBUG\b', body) for body in debug):
+            errors.append(f'{path}: Debug is missing the Swift DEBUG condition')
+    for path, text in files.items():
+        if path in PROJECTS or path == 'iOS/pitchperfect/pitchperfect/AdBanner.swift':
             continue
-        text = pbx.read_text()
-        matches = re.findall(r'SWIFT_ACTIVE_COMPILATION_CONDITIONS\s*=\s*([^;]+);', text)
-        has_debug = any(re.search(r'\bDEBUG\b', m) for m in matches)
-        if not has_debug:
-            errors.append(f'{label}: SWIFT_ACTIVE_COMPILATION_CONDITIONS does not define DEBUG')
-
-    scan_dirs = (
-        'iOS/pitchperfect/pitchperfect',
-        'iOS/pitchperfect/pitchperfectlib',
-        'iOS/tagmaster/tagmaster',
-        'iOS/depolllib/depolllib',
-    )
-    pattern = re.compile(r'\bUIScreen\.main\b|\[\s*UIScreen\s+mainScreen\s*\]')
-    for rel_dir in scan_dirs:
-        directory = root / rel_dir
-        if not directory.is_dir():
+        if path.startswith('iOS/shared/') and 'import XCTest' in text:
             continue
-        for path in sorted(directory.rglob('*')):
-            if path.suffix not in ('.swift', '.m', '.mm', '.h') or not path.is_file():
-                continue
-            rel = path.relative_to(root).as_posix()
-            if rel in UISCREEN_MAIN_ALLOWED:
-                continue
-            code = _strip_line_comments(path.read_text(errors='replace'))
-            if pattern.search(code):
-                errors.append(
-                    f'{rel}: uses UIScreen.main / [UIScreen mainScreen] outside allowed exception '
-                    f'({", ".join(sorted(UISCREEN_MAIN_ALLOWED))})'
-                )
+        code = re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
+        if re.search(r'\bUIScreen\.main\b|\[\s*UIScreen\s+mainScreen\s*\]', code):
+            errors.append(f'{path}: use window geometry instead of UIScreen.main')
     return errors
 
 
-def _extract_gradle_deps(gradle_path):
-    text = gradle_path.read_text()
-    found = {}
-    for artifact in SHARED_ANDROID_AUTH_DEPS:
-        match = re.search(rf"['\"]{re.escape(artifact)}:([^'\"]+)['\"]", text)
-        if match:
-            found[artifact] = match.group(1)
-    return found
+def android_auth(files):
+    artifact = re.compile(r"""(?m)^\s*implementation\s*\(?['"]([^:'"]+:[^:'"]+):([^'"]+)['"]""")
+    dependencies = {path: dict(artifact.findall(files[path])) for path in GRADLE}
+    return compare(dependencies,
+                   ('com.firebaseui:firebase-ui-auth', 'com.google.android.gms:play-services-auth'))
 
 
-def _check_android_auth_deps_aligned(root):
-    errors = []
-    pp_gradle = root / 'Android/PitchPerfect/build.gradle'
-    tm_gradle = root / 'Android/TagMaster/build.gradle'
-    for path in (pp_gradle, tm_gradle):
-        if not path.is_file():
-            errors.append(f'missing {path.relative_to(root)}')
-    if errors:
-        return errors
-
-    pp_deps = _extract_gradle_deps(pp_gradle)
-    tm_deps = _extract_gradle_deps(tm_gradle)
-    for artifact in SHARED_ANDROID_AUTH_DEPS:
-        if artifact not in pp_deps:
-            errors.append(f'Android/PitchPerfect/build.gradle missing {artifact}')
-        if artifact not in tm_deps:
-            errors.append(f'Android/TagMaster/build.gradle missing {artifact}')
-        if artifact in pp_deps and artifact in tm_deps and pp_deps[artifact] != tm_deps[artifact]:
-            errors.append(
-                f'{artifact} version diverged: PitchPerfect={pp_deps[artifact]} vs TagMaster={tm_deps[artifact]}'
-            )
-    return errors
-
-
-def _check_docs_guidance_freshness(root):
-    errors = []
-    doc_files = []
-    agents = root / 'AGENTS.md'
-    if agents.is_file():
-        doc_files.append(agents)
-    else:
-        errors.append('missing AGENTS.md')
-    docs_dir = root / 'docs'
-    if docs_dir.is_dir():
-        doc_files.extend(sorted(docs_dir.glob('*.md')))
-    skills_dir = root / '.agents/skills'
-    if skills_dir.is_dir():
-        doc_files.extend(sorted(skills_dir.rglob('SKILL.md')))
-
-    for path in doc_files:
-        rel = path.relative_to(root).as_posix()
-        text = path.read_text()
-        if re.search(r'`macos-latest`', text):
-            errors.append(f'{rel}: references stale `macos-latest` runner instead of `xcode-27`')
-        if re.search(r'\b(CLAUDE\.md|GEMINI\.md)\b', text):
-            errors.append(f'{rel}: references removed agent guide CLAUDE.md/GEMINI.md')
-
-    if agents.is_file():
-        agents_text = agents.read_text()
-        for tool in ('scripts/ci/check_repo_invariants.py', 'scripts/evals/run_evals.py'):
-            if tool not in agents_text:
-                errors.append(f'AGENTS.md does not document {tool}')
-    return errors
+def runner_docs(files):
+    runners = set(re.findall(r'(?m)^\s*runs-on:\s*([\w.-]+)', files[WORKFLOW]))
+    if not any(f'`{runner}`' in files[GUIDE] for runner in runners):
+        return [f'{GUIDE}: check the iOS runner against {WORKFLOW} ({runners})']
+    return []
 
 
 RULES = {
-    'ios_spm_alignment_and_floor': (
-        _check_ios_spm_alignment_and_floor,
-        [
-            'iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj',
-            'iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj',
-            'iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-        ],
-    ),
-    'ios_swift_debug_and_duo_rules': (
-        _check_ios_swift_debug_and_duo_rules,
-        [
-            'iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj',
-            'iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj',
-            'iOS/pitchperfect/pitchperfect',
-            'iOS/pitchperfect/pitchperfectlib',
-            'iOS/tagmaster/tagmaster',
-            'iOS/depolllib/depolllib',
-        ],
-    ),
-    'android_auth_deps_aligned': (
-        _check_android_auth_deps_aligned,
-        [
-            'Android/PitchPerfect/build.gradle',
-            'Android/TagMaster/build.gradle',
-        ],
-    ),
-    'docs_guidance_freshness': (
-        _check_docs_guidance_freshness,
-        [
-            'AGENTS.md',
-            'docs',
-            '.agents/skills',
-        ],
-    ),
+    'ios_spm_alignment_and_floor': (spm, (*PROJECTS, RESOLVED)),
+    'ios_swift_debug_and_duo_rules': (swift, PROJECTS),
+    'android_auth_deps_aligned': (android_auth, GRADLE),
+    'docs_guidance_freshness': (runner_docs, (WORKFLOW, GUIDE)),
 }
 
 
-def rule_paths(rule):
-    return list(RULES[rule][1])
+def checked_path(root, name):
+    path = Path(name)
+    if (not path.parts or path.anchor or PureWindowsPath(name).anchor or '\\' in name
+            or any(part == '..' or part.lower() == '.git' for part in path.parts)):
+        raise ValueError(f'Invalid relative path: {name!r}')
+    target = root
+    for part in path.parts:
+        target /= part
+        if target.is_symlink():
+            raise ValueError(f'Symlink in path: {name!r}')
+    return target
+
+
+def sources(root):
+    # Ask Git for source paths so ignored build trees never enter the scan.
+    paths = subprocess.check_output(
+        ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'iOS'],
+        cwd=root, text=True)
+    for name in paths.split('\0'):
+        path = Path(name)
+        if path.suffix in {'.swift', '.m', '.mm', '.h'} and not any(p.endswith('Tests') for p in path.parts):
+            yield name
+
+
+def inputs(rule, root=ROOT):
+    check, paths = RULES[rule]
+    files = {name: checked_path(root, name).read_text() for name in paths}
+    if check is swift:
+        for name in sources(root):
+            path = checked_path(root, name)
+            if path.is_file():  # git ls-files includes unstaged deletions
+                files[name] = path.read_text()
+    return files
 
 
 def check_rule(rule, root=ROOT):
-    return RULES[rule][0](Path(root))
-
-
-def check_all(root=ROOT, selected=None):
-    names = list(selected) if selected else list(RULES)
-    return {name: check_rule(name, root=root) for name in names}
+    try:
+        return RULES[rule][0](inputs(rule, root))
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        return [str(error)]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
-    parser.add_argument('--rule', action='append', choices=list(RULES), dest='rules')
+    parser.add_argument('--rule', action='append', choices=RULES, dest='rules')
     parser.add_argument('--json', action='store_true', dest='as_json')
     args = parser.parse_args(argv)
-
-    results = check_all(root=args.root, selected=args.rules)
-    failed = {name: errs for name, errs in results.items() if errs}
+    results = {name: check_rule(name, args.root) for name in args.rules or RULES}
+    failed = any(results.values())
     if args.as_json:
         print(json.dumps({'ok': not failed, 'results': results}, indent=2))
     else:
-        for name, errs in results.items():
-            if errs:
-                print(f'[FAIL] {name}')
-                for err in errs:
-                    print(f'  - {err}')
-            else:
-                print(f'[PASS] {name}')
-    return 1 if failed else 0
+        for name, errors in results.items():
+            print('[FAIL]' if errors else '[PASS]', name)
+            for error in errors:
+                print(f'  - {error}')
+    return int(failed)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ import uuid
 
 
 REGISTRY = Path('/tmp/depollsoft-ios-devices')
+IOS_RUNTIME = re.compile(r'.*\.iOS-(\d+)-(\d+)(?:-\d+)?')
 RESERVED_NAME = re.compile(
     r'(Store-(pitchperfect|tagmaster)-(iphone|ipad)(-[a-f0-9-]{36})?|Depollsoft-Test-[a-f0-9-]{36})'
 )
@@ -46,9 +47,9 @@ def device_rank(model):
         return (3, model)
     if re.search(r'\.iPhone-\d+$', model):
         return (2, model)
-    if not any(token in model for token in ('-Max', '-Duo')):
-        return (1, model)
-    return (0, model)
+    if '-Duo' in model:
+        return (-1, model)
+    return (0 if '-Max' in model else 1, model)
 
 
 @contextmanager
@@ -220,20 +221,22 @@ def shutdown(udid, timeout=30):
         result.check_returncode()
 
 
-def _select_runtime(devices, sdk, requested=None, requested_model=None):
-    """Pick the best plain iOS runtime supported by sdk.
+def _xcrun_output(*args):
+    return subprocess.check_output([os.environ.get('XCRUN', 'xcrun'), *args], text=True, timeout=60).strip()
 
-    Avoid Duo-only runtimes (such as iOS 27.1 with only iPhone Duo) unless
-    IOS_SIMULATOR_DEVICE explicitly asks for Duo or no standard iPhone runtime
-    exists, because standard hosted tests assume non-Duo iPhone geometry.
-    """
-    wants_duo = bool(requested_model and '-Duo' in requested_model)
+
+def _select_runtime():
+    """Prefer a runtime with the requested device or, by default, a standard iPhone."""
+    sdk = tuple(map(int, _xcrun_output('--sdk', 'iphonesimulator', '--show-sdk-version').split('.')))[:2]
+    requested = os.environ.get('IOS_SIMULATOR_VERSION') or None
+    requested_model = os.environ.get('IOS_SIMULATOR_DEVICE') or None
+    devices = json.loads(_xcrun_output('simctl', 'list', 'devices', 'available', '-j'))['devices']
     runtimes = []
     for runtime, available in devices.items():
         # Plain iOS runtimes only (…SimRuntime.iOS-27-0). Images can also carry a
         # device-specific runtime such as …iOS-27-1-iPhone19-…, which only its own
         # device type can use.
-        match = re.fullmatch(r'.*\.iOS-(\d+)-(\d+)(?:-\d+)?', runtime)
+        match = IOS_RUNTIME.fullmatch(runtime)
         if not match:
             continue
         version = (int(match[1]), int(match[2]))
@@ -245,20 +248,19 @@ def _select_runtime(devices, sdk, requested=None, requested_model=None):
                    if device.get('isAvailable') and '.iPhone-' in device.get('deviceTypeIdentifier', '')]
         if not iphones:
             continue
-        has_requested = bool(
-            requested_model and any(device.get('deviceTypeIdentifier') == requested_model for device in iphones)
-        )
-        non_duo = [device for device in iphones if '-Duo' not in device.get('deviceTypeIdentifier', '')]
-        prefer_non_duo = True if wants_duo else bool(non_duo)
-        runtimes.append((has_requested, prefer_non_duo, version, runtime, iphones))
+        models = [device['deviceTypeIdentifier'] for device in iphones]
+        # A requested model may have no saved device. simctl create checks compatibility.
+        standard = any('-Duo' not in model for model in models)
+        rank = (requested_model in models, standard or '-Duo' in (requested_model or ''), version)
+        runtimes.append((rank, runtime, iphones))
     if not runtimes:
         raise RuntimeError('No available iPhone runtime supported by the selected Xcode')
-    _, _, _, runtime, iphones = max(runtimes, key=lambda item: item[:4])
-    return runtime, iphones
+    _, runtime, iphones = max(runtimes)
+    model = requested_model or max((d['deviceTypeIdentifier'] for d in iphones), key=device_rank)
+    return runtime, iphones, model
 
 
 def main(reuse_existing=None):
-    xcrun = os.environ.get('XCRUN', 'xcrun')
     if reuse_existing is None:
         # Ephemeral GitHub-hosted VMs start clean and are discarded after the job,
         # so reusing a stock Shutdown simulator skips simctl create/delete and
@@ -266,20 +268,12 @@ def main(reuse_existing=None):
         # always create and delete an owned device to avoid stale app data.
         reuse_existing = os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
 
-    def output(*args):
-        return subprocess.check_output([xcrun, *args], text=True, timeout=60).strip()
-
-    sdk = tuple(map(int, output('--sdk', 'iphonesimulator', '--show-sdk-version').split('.')))[:2]
-    requested = os.environ.get('IOS_SIMULATOR_VERSION') or None
-    requested_model = os.environ.get('IOS_SIMULATOR_DEVICE') or None
-    devices = json.loads(output('simctl', 'list', 'devices', 'available', '-j'))['devices']
-    runtime, iphones = _select_runtime(devices, sdk, requested=requested, requested_model=requested_model)
+    runtime, iphones, model = _select_runtime()
 
     if reuse_existing:
         reusable = [device for device in iphones if is_reusable_device(device)]
-        if requested_model:
-            reusable = [device for device in reusable
-                        if device.get('deviceTypeIdentifier') == requested_model]
+        if os.environ.get('IOS_SIMULATOR_DEVICE'):
+            reusable = [device for device in reusable if device['deviceTypeIdentifier'] == model]
         if reusable:
             chosen = max(reusable, key=lambda d: (device_rank(d.get('deviceTypeIdentifier', '')), d.get('udid', '')))
             udid = chosen['udid']
@@ -301,10 +295,6 @@ def main(reuse_existing=None):
             print(f"Reusing existing simulator {chosen.get('name', udid)}: {udid} ({model}, {runtime})")
             return
 
-    default_model = max((device['deviceTypeIdentifier'] for device in iphones), key=device_rank)
-    # simctl create validates model/runtime compatibility, including models
-    # with no saved device on the runner.
-    model = requested_model or default_model
     name = f'Depollsoft-Test-{uuid.uuid4()}'
     udid = create(name, model, runtime, owner_identity(parent=True))
     try:
@@ -369,21 +359,10 @@ def _wait_for_device(udid, *, predicate, timeout=20, interval=0.5, xcrun=None):
 
 
 def resolve_runtime_and_model():
-    xcrun = os.environ.get('XCRUN', 'xcrun')
-
-    def output(*args):
-        return subprocess.check_output([xcrun, *args], text=True, timeout=60).strip()
-
-    sdk = tuple(map(int, output('--sdk', 'iphonesimulator', '--show-sdk-version').split('.')))[:2]
-    requested = os.environ.get('IOS_SIMULATOR_VERSION') or None
-    requested_model = os.environ.get('IOS_SIMULATOR_DEVICE') or None
-    devices = json.loads(output('simctl', 'list', 'devices', 'available', '-j'))['devices']
-    runtimes_raw = json.loads(output('simctl', 'list', 'runtimes', '-j')).get('runtimes', [])
+    runtime, iphones, model = _select_runtime()
+    runtimes_raw = json.loads(_xcrun_output('simctl', 'list', 'runtimes', '-j')).get('runtimes', [])
     build_by_id = {r.get('identifier'): r.get('buildversion') for r in runtimes_raw if r.get('identifier')}
 
-    runtime, iphones = _select_runtime(devices, sdk, requested=requested, requested_model=requested_model)
-    default_model = max((device['deviceTypeIdentifier'] for device in iphones), key=device_rank)
-    model = requested_model or default_model
     runtime_build = build_by_id.get(runtime) or runtime.rsplit('.', 1)[-1]
     return runtime, runtime_build, model, iphones
 

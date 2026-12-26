@@ -36,12 +36,29 @@ class SimulatorCleanupTests(unittest.TestCase):
             self.assertIn('id=new-owned-device', written)
             self.assertIn('created=true\n', written)
 
-    def test_device_specific_runtimes_are_skipped(self):
+    def test_template_runtime_prefers_standard_phone_unless_duo_requested(self):
+        phone, duo = 'type.iPhone-17e', 'type.iPhone-Duo'
+        devices = {'devices': {
+            'runtime.iOS-27-1': [{'isAvailable': True, 'deviceTypeIdentifier': duo}],
+            'runtime.iOS-27-0': [{'isAvailable': True, 'deviceTypeIdentifier': phone}],
+        }}
+        for requested, pinned, expected in [('', '', ('runtime.iOS-27-0', phone)),
+                                            (duo, '', ('runtime.iOS-27-1', duo)),
+                                            ('', '27.1', ('runtime.iOS-27-1', duo))]:
+            with self.subTest(requested=requested, pinned=pinned), patch.dict('os.environ', {
+                    'IOS_SIMULATOR_DEVICE': requested, 'IOS_SIMULATOR_VERSION': pinned}), \
+                    patch('ios_simulator.subprocess.check_output', side_effect=['27.1', json.dumps(devices), '{}']):
+                runtime, _, model, _ = ios_simulator.resolve_runtime_and_model()
+                self.assertEqual((runtime, model), expected)
+
+    def test_device_specific_and_duo_only_runtimes_are_skipped(self):
         # The xcode-27 image lists a runtime for one device type beside the plain ones.
         runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-27-0'
         phone = {'isAvailable': True, 'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.iPhone-17'}
         existing = {'devices': {
             'com.apple.CoreSimulator.SimRuntime.iOS-27-1-iPhone19-2': [dict(phone)],
+            'com.apple.CoreSimulator.SimRuntime.iOS-27-1': [
+                dict(phone, deviceTypeIdentifier='com.apple.CoreSimulator.SimDeviceType.iPhone-Duo')],
             runtime: [dict(phone)],
             'com.apple.CoreSimulator.SimRuntime.watchOS-12-0': [],
         }}
@@ -231,6 +248,7 @@ class SimulatorCleanupTests(unittest.TestCase):
         self.assertEqual([m.rsplit('.', 1)[-1] for m in ordered[:3]],
                          ['iPhone-SE-3rd-generation', 'iPhone-17e', 'iPhone-17'])
         self.assertEqual(ordered[-1].rsplit('.', 1)[-1], 'iPhone-18-Pro-Max')
+        self.assertGreater(device_rank(ordered[-1]), device_rank('type.iPhone-Duo'))
 
     def test_boot_waits_and_also_handles_an_already_booted_device(self):
         with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': ''}), \

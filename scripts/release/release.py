@@ -38,23 +38,15 @@ def plan_path(app):
     return ROOT / 'releases' / app / 'release.json'
 
 
-def validate_notes_text(notes, label='Release notes'):
+def validate_notes_text(notes, label='release notes'):
     if not isinstance(notes, str) or not notes.strip() or len(notes) > 500:
         raise ValueError(f'{label} must contain 1–500 characters, the Play limit')
     if re.search(r'\b(TODO|TBD|PLACEHOLDER)\b', notes, re.I):
-        raise ValueError(f'Replace draft {label.lower()} before preparing a release')
-
-
-def validate_wear_notes(app):
-    wear = APPS[app].get('wear')
-    if wear:
-        validate_notes_text(wear.get('notes'), label=f'{app} Wear OS release notes')
+        raise ValueError(f'Replace draft {label} before preparing a release')
 
 
 def validate_android_changelog(app, expected_version):
-    cfg = APPS[app].get('android_changelog')
-    if not cfg or not (ROOT / 'Android').is_dir():
-        return
+    cfg = APPS[app]['android_changelog']
     xml_path = ROOT / cfg['file']
     if not xml_path.is_file():
         raise ValueError(f'{app}: missing Android version resource {cfg["file"]}')
@@ -70,13 +62,10 @@ def validate_android_changelog(app, expected_version):
             f'{app}: {cfg["file"]} string {key!r} is {displayed!r}, expected {expected_version!r}'
         )
     changelog = strings.get('Changelog', '')
-    headings = re.findall(r'<h5>\s*Version\s+([^<\s]+)\s*</h5>', changelog)
-    if not headings:
-        raise ValueError(f'{app}: {cfg["file"]} Changelog has no <h5>Version ...</h5> entries')
-    if headings[0] != expected_version:
-        raise ValueError(
-            f'{app}: newest Changelog entry in {cfg["file"]} is {headings[0]!r}, expected {expected_version!r}'
-        )
+    heading = re.search(r'<h5>\s*Version\s+([^<\s]+)\s*</h5>', changelog)
+    newest = heading[1] if heading else None
+    if newest != expected_version:
+        raise ValueError(f'{app}: newest Changelog entry in {cfg["file"]} is {newest!r}, expected {expected_version!r}')
 
 
 def validate_plan(app, plan, previous=None):
@@ -225,9 +214,10 @@ def fingerprint():
 
 
 def validate_all():
-    for app in APPS:
+    for app, config in APPS.items():
         listing(app)
-        validate_wear_notes(app)
+        if 'wear' in config:
+            validate_notes_text(config['wear'].get('notes'), label=f'{config["name"]} Wear OS release notes')
         if plan_path(app).exists():
             plan = json.loads(plan_path(app).read_text())
             validate_plan(app, plan)

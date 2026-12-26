@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import time
@@ -89,10 +88,10 @@ def screenshot_path(app, platform, family, scene):
             else f'metadata/en-US/images/{family}/{ordered}.png')
 
 
-def ios_runtime(sdk, runtimes, required_devices=None):
+def ios_runtime(sdk, runtimes):
     sdk_version = tuple(map(int, sdk.split('.')))[:2]
     requested = os.environ.get('IOS_SIMULATOR_VERSION')
-    needed = set(required_devices) if required_devices is not None else {name for name, _ in IOS_DEVICES.values()}
+    needed = {name for name, _ in IOS_DEVICES.values()}
     candidates = []
     for runtime in runtimes:
         version = tuple(map(int, runtime['version'].split('.')))[:2]
@@ -100,13 +99,11 @@ def ios_runtime(sdk, runtimes, required_devices=None):
             continue
         identifier = runtime['identifier']
         # Skip device-specific runtimes (such as ...SimRuntime.iOS-27-1-iPhone19-2).
-        if '.SimRuntime.iOS-' in identifier and not re.fullmatch(r'.*\.SimRuntime\.iOS-\d+-\d+(?:-\d+)?', identifier):
+        if '.SimRuntime.iOS-' in identifier and not ios_simulator.IOS_RUNTIME.fullmatch(identifier):
             continue
         supported = runtime.get('supportedDeviceTypes')
-        if supported:
-            supported_names = {entry.get('name') for entry in supported if isinstance(entry, dict)}
-            if not needed.issubset(supported_names):
-                continue
+        if supported is not None and not needed.issubset(entry.get('name') for entry in supported):
+            continue
         if runtime.get('isAvailable') and 'iOS' in runtime['name'] and (26, 0) <= version <= sdk_version:
             candidates.append((version, identifier))
     if not candidates:

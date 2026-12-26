@@ -52,6 +52,32 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.validate_plan('pitchperfect', new)
 
+    def test_validate_checks_wear_notes_even_without_a_plan(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(release, 'ROOT', Path(folder)), \
+                patch.object(release, 'listing'):
+            for note in ('', 'TODO: describe Wear fix', 'x' * 501):
+                with self.subTest(note=note), patch.dict(release.APPS['pitchperfect']['wear'], notes=note), \
+                        self.assertRaisesRegex(ValueError, 'Wear OS'):
+                    release.validate_all()
+            with patch.dict(release.APPS['pitchperfect']['wear'], notes='x' * 500):
+                release.validate_all()
+
+    def test_tagmaster_changelog_requires_version_and_newest_heading(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(release, 'ROOT', Path(folder)):
+            xml = Path(folder) / 'Android/TagMaster/src/main/res/values/versionStrings.xml'
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                release.validate_android_changelog('tagmaster', '2.0.0')
+            xml.parent.mkdir(parents=True)
+            xml.write_text('<resources><string name="VersionNumber">2.0.0</string>'
+                           '<string name="Changelog"><![CDATA[<h5>Version 1.0.0</h5>'
+                           '<h5>Version 2.0.0</h5>]]></string></resources>')
+            with self.assertRaisesRegex(ValueError, 'VersionNumber'):
+                release.validate_android_changelog('tagmaster', '1.0.0')
+            with self.assertRaisesRegex(ValueError, 'newest Changelog entry'):
+                release.validate_android_changelog('tagmaster', '2.0.0')
+            xml.write_text(xml.read_text().replace('>2.0.0<', '>1.0.0<'))
+            release.validate_android_changelog('tagmaster', '1.0.0')
+
     def test_watch_has_its_own_release_notes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -178,6 +204,19 @@ class CaptureTests(unittest.TestCase):
         runtimes = [{'name': 'iOS ' + version, 'version': version, 'identifier': version, 'isAvailable': True}
                     for version in ['26.0', '26.2', '26.4']]
         self.assertEqual(capture.ios_runtime('26.2', runtimes), '26.2')
+
+    def test_runtime_must_support_both_capture_devices(self):
+        devices = [{'name': name} for name, _ in capture.IOS_DEVICES.values()]
+        standard = dict(name='iOS 27.0', version='27.0', identifier='com.apple.CoreSimulator.SimRuntime.iOS-27-0',
+                        isAvailable=True, supportedDeviceTypes=devices)
+        newer = dict(standard, version='27.1', identifier='com.apple.CoreSimulator.SimRuntime.iOS-27-1')
+        with patch.dict(capture.os.environ, {'IOS_SIMULATOR_VERSION': ''}):
+            for other in [dict(newer, supportedDeviceTypes=[{'name': 'iPhone Duo'}]),
+                          dict(newer, supportedDeviceTypes=devices[:1]),
+                          dict(newer, identifier=newer['identifier'] + '-iPhone19-2')]:
+                self.assertEqual(capture.ios_runtime('27.1', [standard, other]), standard['identifier'])
+                with self.assertRaises(ValueError):
+                    capture.ios_runtime('27.1', [other])
 
     def test_runtime_override_is_exact_and_never_silently_falls_forward(self):
         runtimes = [{'name': 'iOS ' + v, 'version': v, 'identifier': v, 'isAvailable': True}
@@ -315,7 +354,9 @@ class ExpandedCaptureTests(unittest.TestCase):
                 capture.validate('pitchperfect', 'android', dest)
 
     def test_play_baseline_only_collects_screenshots(self):
-        from review import PlayScreenshots
+        with patch.dict(sys.modules, certifi=None):
+            sys.modules.pop('review', None)
+            from review import PlayScreenshots
         parser = PlayScreenshots()
         parser.feed('<img src="https://example.com/icon"><img data-screenshot-index="0" src="https://example.com/a=w526-h296"><img data-screenshot-index="0" src="https://example.com/a=w526-h296">')
         self.assertEqual(parser.urls, ['https://example.com/a=s1600'])
