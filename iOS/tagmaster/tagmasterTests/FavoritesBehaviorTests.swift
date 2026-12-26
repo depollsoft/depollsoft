@@ -330,7 +330,11 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
     }
 
     func testTappingAFavoriteOpensThatTag() {
-        home(favorites: [669, 1478])
+        home(favorites: [1478, 669])
+        XCTAssertEqual(model.favorites, [1478, 669])
+        // Home builds rows lazily. Reveal the second favorite before activating it.
+        model.didStep(to: 669)
+        XCTAssertTrue(navigator.shownTags.isEmpty)
         activateTagRow(669)
         XCTAssertEqual(navigator.shownTags, [669])
     }
