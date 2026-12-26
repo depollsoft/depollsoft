@@ -537,11 +537,7 @@ private fun removeFromList(
     if (index < 0) return
     model.remove(tagId)
     snackbars.show(message, undo) {
-        val current = ListModel(key)
-        if (current.contains(tagId)) return@show
-        // ListModel has no insert-at, so the tag goes back on the end and then home.
-        current.add(tagId)
-        if (index < current.ids.size) current.move(tagId, index)
+        ListModel(key).insert(tagId, index)
     }
 }
 
