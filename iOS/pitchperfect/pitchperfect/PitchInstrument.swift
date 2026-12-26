@@ -514,20 +514,11 @@ final class PitchPipeModel {
         } else if playing.count == 1 {
             detail = String(format: "%.1f Hz", player.frequency(of: notes[playing[0]]))
         } else if playing.count == 2 {
-            detail = Self.intervalName(between: playing[0], and: playing[1])
+            detail = PitchInterval.name(between: playing[0], and: playing[1])
         } else {
             detail = "\(playing.count) NOTES"
         }
         return Readout(names: names, detail: detail, isChord: chord != nil)
-    }
-
-    static func intervalName(between first: Int, and second: Int) -> String {
-        let names = [
-            "UNISON", "MINOR 2ND", "MAJOR 2ND", "MINOR 3RD",
-            "MAJOR 3RD", "PERFECT 4TH", "TRITONE", "PERFECT 5TH",
-            "MINOR 6TH", "MAJOR 6TH", "MINOR 7TH", "MAJOR 7TH", "OCTAVE",
-        ]
-        return names[min(abs(second - first), names.count - 1)]
     }
 }
 

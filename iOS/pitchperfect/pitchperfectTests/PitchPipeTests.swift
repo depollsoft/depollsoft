@@ -144,9 +144,9 @@ final class PitchPipeModelTests: PitchPerfectTestCase {
     }
 
     func testIntervalsAreNamedUpToTheOctave() {
-        XCTAssertEqual(PitchPipeModel.intervalName(between: 0, and: 0), "UNISON")
-        XCTAssertEqual(PitchPipeModel.intervalName(between: 0, and: 7), "PERFECT 5TH")
-        XCTAssertEqual(PitchPipeModel.intervalName(between: 12, and: 0), "OCTAVE")
+        XCTAssertEqual(PitchInterval.name(between: 0, and: 0), "UNISON")
+        XCTAssertEqual(PitchInterval.name(between: 0, and: 7), "PERFECT 5TH")
+        XCTAssertEqual(PitchInterval.name(between: 12, and: 0), "OCTAVE")
     }
 
     func testVoiceOverNamesBothSpellingsOfAnAccidental() {

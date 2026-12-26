@@ -163,6 +163,20 @@
 		573C1CE4A2D1A988F5494345 /* AdConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD8765116ED3097D4A35113F /* AdConsent.swift */; };
 		7660797165BEEF60C6B81C43 /* ConsentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA302DC4CFB02B16EA9E5DD8 /* ConsentUITests.swift */; };
 		A010DC805B5A5035F99BE145 /* TelemetryConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2D9CF23F62F9CB913287A2 /* TelemetryConsent.swift */; };
+		8B7F15FCF718A4B1B49B1311 /* PitchPerfectWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92922D6E9F5BCD9714B9561 /* PitchPerfectWatchApp.swift */; };
+		DB0D761C8D58B3193BEF022D /* WatchFaceGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */; };
+		B336A0B9E2C0D7AE820B8BD4 /* WatchFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */; };
+		EEB063829AC7EED3F0FC4B2A /* WatchNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */; };
+		EC928FF8498157A4001F801C /* WatchStoreScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */; };
+		F207C8111670B3ED697DBC77 /* WatchPitchPipeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */; };
+		B1B8D2073513062E6488B893 /* WatchTonePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */; };
+		BAB1921E26DE821448105650 /* PitchChord.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABBB00010000000000000001 /* PitchChord.swift */; };
+		1E0133BE9BC40F0B5DCFF34E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7A80181167652F5AAF04E2CE /* Assets.xcassets */; };
+		EDFC1A4FA29420123064BDC5 /* Oswald-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0402FA3EE07445808AD3AB18 /* Oswald-Medium.ttf */; };
+		02119CEFA9499707E40A48DE /* NoteHedz170.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 63A99D7E15883F2900C78CC0 /* NoteHedz170.ttf */; };
+		040326C80924FCA7254C20CE /* panobackground.png in Resources */ = {isa = PBXBuildFile; fileRef = 63B403D31588703200FCA77C /* panobackground.png */; };
+		A9E92522836E92BC763340F9 /* PitchPerfectWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F798FB8DF8F8F07A611D587 /* PitchPerfectWatchTests.swift */; };
+		D516F8B9B30C69B9380CECE3 /* PitchPerfectWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = ED37AC19F39A4D27788B365E /* PitchPerfectWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -229,6 +243,20 @@
 			remoteGlobalIDString = 63DC369C151E8FFF007C46DB;
 			remoteInfo = pitchperfect;
 		};
+		B42AC4D7044CE68CD4A9AD6E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 63DC3694151E8FFF007C46DB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 031F31784AAC345707F477FC;
+			remoteInfo = PitchPerfectWatch;
+		};
+		6C158B0F60081BE4EEF574B4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 63DC3694151E8FFF007C46DB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 031F31784AAC345707F477FC;
+			remoteInfo = PitchPerfectWatch;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -241,6 +269,17 @@
 				28B4A55B1D1294EE66199306 /* PitchPerfectWidget.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA976AC64C3DC146EDFC9CF3 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				D516F8B9B30C69B9380CECE3 /* PitchPerfectWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -393,6 +432,18 @@
 		4365B05856834E8E1065FA44 /* HingeStatusWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HingeStatusWatch.swift; path = ../shared/HingeStatusWatch.swift; sourceTree = "<group>"; };
 		32B4175AE639B15F66A2D132 /* ReviewPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReviewPrompt.swift; path = ../shared/ReviewPrompt.swift; sourceTree = "<group>"; };
 		FD2D9CF23F62F9CB913287A2 /* TelemetryConsent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TelemetryConsent.swift; path = ../shared/TelemetryConsent.swift; sourceTree = "<group>"; };
+		B92922D6E9F5BCD9714B9561 /* PitchPerfectWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectWatchApp.swift; sourceTree = "<group>"; };
+		3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFaceGeometry.swift; sourceTree = "<group>"; };
+		ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFaceView.swift; sourceTree = "<group>"; };
+		4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNote.swift; sourceTree = "<group>"; };
+		987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchStoreScene.swift; sourceTree = "<group>"; };
+		9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPitchPipeModel.swift; sourceTree = "<group>"; };
+		8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchTonePlayer.swift; sourceTree = "<group>"; };
+		7A80181167652F5AAF04E2CE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F38D95D99B0504ABB791FEE9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6F798FB8DF8F8F07A611D587 /* PitchPerfectWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchPerfectWatchTests.swift; sourceTree = "<group>"; };
+		ED37AC19F39A4D27788B365E /* PitchPerfectWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PitchPerfectWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B9F794D1D057D048ED84B1B9 /* PitchPerfectWatchTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PitchPerfectWatchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -464,6 +515,20 @@
 			buildActionMask = 2147483647;
 			files = (
 				47172D6AC4A2EE44B24A9BD2 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		89347CA205169834472A0AB8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		79F12512E409074ACEE8DA6C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -562,6 +627,8 @@
 				63DC36A0151E9000007C46DB /* Frameworks */,
 				63DC36A7151E9000007C46DB /* pitchperfect */,
 				63DC36D3151E9000007C46DB /* pitchperfectTests */,
+				33AB793EB2B1677E37011C94 /* PitchPerfectWatch */,
+				7EC1597CA4A89B852E63EEBC /* PitchPerfectWatchTests */,
 				63DC369E151E9000007C46DB /* Products */,
 				2F83E4AA7C036637AFBB484D /* pitchperfectUITests */,
 				0A2EA317A3E2B0316499B447 /* PitchPerfectWidget */,
@@ -571,6 +638,8 @@
 		63DC369E151E9000007C46DB /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				ED37AC19F39A4D27788B365E /* PitchPerfectWatch.app */,
+				B9F794D1D057D048ED84B1B9 /* PitchPerfectWatchTests.xctest */,
 				63DC369D151E9000007C46DB /* pitchperfect.app */,
 				63DC36CC151E9000007C46DB /* pitchperfectTests.xctest */,
 				7DF7455F2E871F0F6709A8FD /* pitchperfectUITests.xctest */,
@@ -715,6 +784,30 @@
 			name = "Supporting Files";
 			sourceTree = "<group>";
 		};
+		33AB793EB2B1677E37011C94 /* PitchPerfectWatch */ = {
+			isa = PBXGroup;
+			children = (
+				B92922D6E9F5BCD9714B9561 /* PitchPerfectWatchApp.swift */,
+				3081BC2EFA041A223F4AF5C8 /* WatchFaceGeometry.swift */,
+				ACCB174D36317A1FC51128C8 /* WatchFaceView.swift */,
+				4E946EAD5D1DD84DAF5F9FC2 /* WatchNote.swift */,
+				987B48294C7632E5C0A57C1B /* WatchStoreScene.swift */,
+				9767A9FB8DF885FDAAD0D56F /* WatchPitchPipeModel.swift */,
+				8A943D63B0FA02E39C995BC7 /* WatchTonePlayer.swift */,
+				7A80181167652F5AAF04E2CE /* Assets.xcassets */,
+				F38D95D99B0504ABB791FEE9 /* Info.plist */,
+			);
+			path = PitchPerfectWatch;
+			sourceTree = "<group>";
+		};
+		7EC1597CA4A89B852E63EEBC /* PitchPerfectWatchTests */ = {
+			isa = PBXGroup;
+			children = (
+				6F798FB8DF8F8F07A611D587 /* PitchPerfectWatchTests.swift */,
+			);
+			path = PitchPerfectWatchTests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -744,6 +837,7 @@
 				63DC369A151E8FFF007C46DB /* Frameworks */,
 				63DC369B151E8FFF007C46DB /* Resources */,
 				FA24041E3A64DB48DE0A976F /* Embed App Extensions */,
+				AA976AC64C3DC146EDFC9CF3 /* Embed Watch Content */,
 				AF248A4F34D75D4925C40A9E /* Upload Crashlytics symbols */,
 			);
 			buildRules = (
@@ -752,6 +846,7 @@
 				1E5B19881FE74ED000241069 /* PBXTargetDependency */,
 				A1F1C7132F8C18B200000007 /* PBXTargetDependency */,
 				90CD0A38D62A5277AD2A607D /* PBXTargetDependency */,
+				468EA1FE73D8FF93DC88532E /* PBXTargetDependency */,
 			);
 			name = pitchperfect;
 			packageProductDependencies = (
@@ -806,6 +901,40 @@
 			productName = PitchPerfectWidget;
 			productReference = E676252BBFDF4F8F575E325D /* PitchPerfectWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		031F31784AAC345707F477FC /* PitchPerfectWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3143270C8A232B70177209D0 /* Build configuration list for PBXNativeTarget "PitchPerfectWatch" */;
+			buildPhases = (
+				13BEC6E41AA577F5403FD7A6 /* Sources */,
+				89347CA205169834472A0AB8 /* Frameworks */,
+				B3CB2BBB8ECA1AC416EEA286 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PitchPerfectWatch;
+			productName = PitchPerfectWatch;
+			productReference = ED37AC19F39A4D27788B365E /* PitchPerfectWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		23BBF21136C827CB1C4BEB1A /* PitchPerfectWatchTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5225AE3E7970CE5F0DE7549A /* Build configuration list for PBXNativeTarget "PitchPerfectWatchTests" */;
+			buildPhases = (
+				D654F66C7AED7EA0FEC73F99 /* Sources */,
+				79F12512E409074ACEE8DA6C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				56F790FD915067D3A7B01564 /* PBXTargetDependency */,
+			);
+			name = PitchPerfectWatchTests;
+			productName = PitchPerfectWatchTests;
+			productReference = B9F794D1D057D048ED84B1B9 /* PitchPerfectWatchTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -876,6 +1005,8 @@
 				63DC36CB151E9000007C46DB /* pitchperfectTests */,
 				211A9AE3DC9B1B5ABD4BAFFF /* pitchperfectUITests */,
 				A25B75404E7DD70C06E85E78 /* PitchPerfectWidget */,
+				031F31784AAC345707F477FC /* PitchPerfectWatch */,
+				23BBF21136C827CB1C4BEB1A /* PitchPerfectWatchTests */,
 			);
 		};
 /* End PBXProject section */
@@ -967,6 +1098,17 @@
 			files = (
 				3DDFB0BCB5E994DA2A6FB0E8 /* panobackground.png in Resources */,
 				A81895E5CA40BE9414EB6E6E /* Oswald-Medium.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B3CB2BBB8ECA1AC416EEA286 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1E0133BE9BC40F0B5DCFF34E /* Assets.xcassets in Resources */,
+				EDFC1A4FA29420123064BDC5 /* Oswald-Medium.ttf in Resources */,
+				02119CEFA9499707E40A48DE /* NoteHedz170.ttf in Resources */,
+				040326C80924FCA7254C20CE /* panobackground.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1110,6 +1252,29 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		13BEC6E41AA577F5403FD7A6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8B7F15FCF718A4B1B49B1311 /* PitchPerfectWatchApp.swift in Sources */,
+				DB0D761C8D58B3193BEF022D /* WatchFaceGeometry.swift in Sources */,
+				B336A0B9E2C0D7AE820B8BD4 /* WatchFaceView.swift in Sources */,
+				EEB063829AC7EED3F0FC4B2A /* WatchNote.swift in Sources */,
+				EC928FF8498157A4001F801C /* WatchStoreScene.swift in Sources */,
+				F207C8111670B3ED697DBC77 /* WatchPitchPipeModel.swift in Sources */,
+				B1B8D2073513062E6488B893 /* WatchTonePlayer.swift in Sources */,
+				BAB1921E26DE821448105650 /* PitchChord.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D654F66C7AED7EA0FEC73F99 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A9E92522836E92BC763340F9 /* PitchPerfectWatchTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1139,6 +1304,16 @@
 			isa = PBXTargetDependency;
 			name = pitchperfectlib;
 			targetProxy = A1F1C7132F8C18B200000006 /* PBXContainerItemProxy */;
+		};
+		468EA1FE73D8FF93DC88532E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 031F31784AAC345707F477FC /* PitchPerfectWatch */;
+			targetProxy = B42AC4D7044CE68CD4A9AD6E /* PBXContainerItemProxy */;
+		};
+		56F790FD915067D3A7B01564 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 031F31784AAC345707F477FC /* PitchPerfectWatch */;
+			targetProxy = 6C158B0F60081BE4EEF574B4 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1531,6 +1706,98 @@
 			};
 			name = Release;
 		};
+		52667CCA590D89729227A6FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APP_ICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "$(APP_ICON_NAME)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2.0.4;
+				DEVELOPMENT_TEAM = 43AWMS3YJX;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PitchPerfectWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = depollsoft.pitchperfect.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchsimulator watchos";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+				WATCH_DISPLAY_NAME = "Pitch Perfect";
+			};
+			name = Debug;
+		};
+		CA742BBC44A1792F13E80328 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APP_ICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "$(APP_ICON_NAME)";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2.0.4;
+				DEVELOPMENT_TEAM = 43AWMS3YJX;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PitchPerfectWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = depollsoft.pitchperfect.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchsimulator watchos";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+				WATCH_DISPLAY_NAME = "Pitch Perfect";
+			};
+			name = Release;
+		};
+		8B091828743640749B42541E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = depollsoft.pitchperfect.watchkitapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchsimulator watchos";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PitchPerfectWatch.app/PitchPerfectWatch";
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		B9814296455A9478F3F04921 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = depollsoft.pitchperfect.watchkitapp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchsimulator watchos";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PitchPerfectWatch.app/PitchPerfectWatch";
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1575,6 +1842,24 @@
 			buildConfigurations = (
 				5481D5407DA1B03ABB9FED2F /* Release */,
 				66A929BEE690928AC8C7F0CE /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3143270C8A232B70177209D0 /* Build configuration list for PBXNativeTarget "PitchPerfectWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				52667CCA590D89729227A6FC /* Debug */,
+				CA742BBC44A1792F13E80328 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5225AE3E7970CE5F0DE7549A /* Build configuration list for PBXNativeTarget "PitchPerfectWatchTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8B091828743640749B42541E /* Debug */,
+				B9814296455A9478F3F04921 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

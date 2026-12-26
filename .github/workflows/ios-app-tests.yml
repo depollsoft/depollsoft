@@ -175,7 +175,7 @@ jobs:
       # On ephemeral GitHub-hosted VMs, restore (or seed once) a pre-booted,
       # cleanly shut down simulator template via actions/cache so jobs skip the
       # ~4m first-boot Data Migration. Keep the simulator shut down during
-      # build-for-testing: booting it concurrently with xcodebuild on a 14 GiB /
+      # build-for-testing: booting it concurrently with xcodebuild on a 7 GB /
       # 3-vCPU VM causes heavy memory swap-thrashing that inflates builds from
       # ~2.5m to 9m+.
       - name: Resolve simulator template key
@@ -192,12 +192,18 @@ jobs:
 
       - name: Prepare iOS Simulator
         id: build_simulator
+        env:
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
             python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
           else
             python3 ../scripts/ci/ios_simulator.py
           fi
+
+      - name: Leave the Apple Watch app to its own job
+        if: inputs.app == 'pitchperfect'
+        run: ruby ../scripts/ci/without_watch_app.rb
 
       - name: Build app test targets
         env:
@@ -207,14 +213,16 @@ jobs:
           # pitchperfect.xcscheme builds and tests both pitchperfectTests and
           # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
           # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
-          # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
+          # the 7 GB VM when compiling Firebase/gRPC C++ alongside Swift.
+          # Never pass SDKROOT here: it would apply to every target, and the
+          # Apple Watch app Pitch Perfect embeds builds for watchOS.
           xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
             -scheme "$IOS_APP" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
@@ -245,7 +253,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
             -scheme "${IOS_APP}UITests" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
@@ -363,6 +371,44 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # A booted simulator fills one of these VMs, so the watch gets its own.
+  watch:
+    name: Build & test Apple Watch
+    if: inputs.app == 'pitchperfect' && !inputs.extended-ui
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # The watch app uses no packages, but Xcode resolves the whole workspace.
+      - name: Restore resolved SPM checkout
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Test the Apple Watch app
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | endswith("watchOS-27-0"))
+             | .value[] | select(.name | contains("40mm"))][0].udid // empty')
+          test -n "$udid" || { echo "No watchOS 27.0 simulator" >&2; exit 1; }
+          common=(-derivedDataPath DerivedData -workspace iOS.xcworkspace
+            -clonedSourcePackagesDirPath SourcePackages
+            -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation
+            -scheme PitchPerfectWatch -destination "id=$udid" ARCHS=arm64
+            CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO)
+          # Build before booting: together they starve the VM.
+          xcodebuild build-for-testing -quiet -jobs 2 "${common[@]}"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild test-without-building "${common[@]}" -resultBundlePath watch-results.xcresult
+          xcrun xcresulttool get test-results summary --path watch-results.xcresult \
+            | jq -e '{result, passedTests, failedTests, skippedTests}
+                | if .result == "Passed" and .passedTests > 0 then . else error(tostring) end'
+
   suites:
     name: iOS tests (${{ matrix.job }})
     needs: build
@@ -430,6 +476,8 @@ jobs:
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
           IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          # The UI suites press Pitch Perfect's Home Screen widget.
+          IOS_SIMULATOR_KEEP_SERVICES: com.apple.chronod
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do

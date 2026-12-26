@@ -26,7 +26,40 @@ on:
 permissions:
   contents: read
 jobs:
+  # A booted simulator fills one of these VMs, so the watch gets its own.
+  watch:
+    if: inputs.app == 'pitchperfect' && inputs.platform == 'ios'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      XCODE_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/iOS/SourcePackages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Install capture dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-python"
+          "$RUNNER_TEMP/release-python/bin/pip" install -r scripts/release/requirements.txt
+      - name: Restore resolved SPM checkout
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: iOS/SourcePackages
+          key: spm-checkout-v2-${{ runner.os }}-${{ runner.arch }}-xcode27.1-${{ hashFiles('iOS/iOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Capture Apple Watch
+        run: |
+          "$RUNNER_TEMP/release-python/bin/python" scripts/release/watch.py --output build/release/watch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-watch-${{ inputs.app }}
+          path: build/release/watch
+          if-no-files-found: error
+          retention-days: 30
   capture:
+    needs: watch
+    if: ${{ !cancelled() && (needs.watch.result == 'success' || needs.watch.result == 'skipped') }}
     # Use the free standard Apple Silicon runner for native iOS captures, on
     # the Xcode 27 image iOS CI builds with.
     runs-on: ${{ inputs.platform == 'ios' && 'xcode-27' || 'ubuntu-latest' }}
@@ -161,18 +194,25 @@ jobs:
           restore-keys: |
             xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-${{ inputs.app }}-
             xcode-cas-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-debug-sim-
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.watch.result == 'success'
+        with:
+          name: release-watch-${{ inputs.app }}
+          path: build/release/watch
       - name: Capture iPhone and iPad
         if: inputs.platform == 'ios'
         env:
           # Match ios.yml, including when the machine-wide xcode-select differs.
           DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
           IOS_SIMULATOR_VERSION: '27.0'
           XCODE_CAS_PATH: ${{ github.workspace }}/iOS/.xcode-cas
           XCODE_SOURCE_PACKAGES_PATH: ${{ steps.spm_ready.outputs.ready == 'true' && format('{0}/iOS/SourcePackages', github.workspace) || '' }}
           XCODE_SKIP_PACKAGE_RESOLUTION: ${{ steps.spm_ready.outputs.ready == 'true' && 'true' || 'false' }}
         run: |
           "$RUNNER_TEMP/release-python/bin/python" scripts/release/capture.py \
-            --app "$RELEASE_APP" --platform ios --output "build/release/assets/$RELEASE_APP/ios"
+            --app "$RELEASE_APP" --platform ios --watch-source build/release/watch \
+            --output "build/release/assets/$RELEASE_APP/ios"
       - name: Build screenshot gallery
         run: |
           "$RUNNER_TEMP/release-python/bin/python" scripts/release/review.py \

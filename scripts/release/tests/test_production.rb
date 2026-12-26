@@ -12,6 +12,10 @@ module SharedValues
 end
 module Spaceship
   module ConnectAPI
+    module BundleId
+      def self.find(identifier) = $app_ids.include?(identifier) ? identifier : nil
+      def self.create(name:, platform:, identifier:) = $app_ids << identifier
+    end
     class App
       def self.find(identifier)
         $seen_identifier = identifier
@@ -108,6 +112,12 @@ Dir.mktmpdir('production-lane-test-') do |directory|
       FileUtils.mkdir_p(path)
       File.write(File.join(path, filename), '<string>development</string>')
     end
+    $calls = []
+    $app_ids = []
+    2.times { $lanes.fetch([:ios, :provision_production]).call(app: app) }
+    assert($app_ids == (app == 'pitchperfect' ? %w[depollsoft.pitchperfect.watchkitapp depollsoft.pitchperfect.private.watchkitapp] : []), 'Wrong App IDs registered')
+    provisioned = $calls.select { |call| call.first == :match }.flat_map { |call| call.last[:app_identifier] }.uniq
+    assert(provisioned == (app == 'pitchperfect' ? %w[depollsoft.pitchperfect depollsoft.pitchperfect.widget depollsoft.pitchperfect.watchkitapp depollsoft.pitchperfect.private.watchkitapp] : ['depollsoft.tagmaster']), 'Wrong profiles provisioned')
     [false, true].each do |existing|
       $existing_build = existing
       $store_version = nil
@@ -133,8 +143,10 @@ Dir.mktmpdir('production-lane-test-') do |directory|
       assert(upload[:submit_for_review] && upload[:automatic_release] && upload[:overwrite_screenshots], 'Missing store submission/assets')
       unless existing
         identifiers = $calls.assoc(:match).last.fetch(:app_identifier)
-        expected = app == 'pitchperfect' ? ['depollsoft.pitchperfect', 'depollsoft.pitchperfect.widget'] : ['depollsoft.tagmaster']
-        assert(identifiers == expected, 'Signed wrong app or missed widget')
+        expected = app == 'pitchperfect' ? %w[depollsoft.pitchperfect depollsoft.pitchperfect.widget depollsoft.pitchperfect.watchkitapp] : ['depollsoft.tagmaster']
+        assert(identifiers == expected, 'Signed wrong app or missed widget or watch app')
+        signed = $calls.select { |call| call.first == :sign }.map { |call| call.last[:bundle_identifier] }
+        assert(signed == expected, 'Did not sign every embedded bundle')
         assert($calls.assoc(:build_ios).last[:scheme] == app, 'Built wrong scheme')
       end
       assert(File.read(File.join(project, 'project.pbxproj')) == 'original project', 'Signing changes leaked')
