@@ -171,6 +171,17 @@ final class MIDINotePlayerTests: XCTestCase {
     /// The A440 frequency of MIDI key `key`.
     private func frequency(_ key: Int) -> Double { 440 * pow(2, Double(key - 69) / 12) }
 
+    func testStoppedInstrumentTokenIsReleased() throws {
+        let note = DPNote(friendlyName: "A", octave: 4, accidental: DPNote.c4().accidental, frequency: 440)!
+        weak var observed: MIDINotePlayer.Token?
+        try autoreleasepool {
+            let token = try XCTUnwrap(player.startNote(note, sound: "organ") as? MIDINotePlayer.Token)
+            observed = token
+            player.stopNote(token)
+        }
+        XCTAssertNil(observed)
+    }
+
     func testEachSoundingNoteGetsASamplerOfItsOwn() throws {
         let first = try XCTUnwrap(player.start(sound: "organ", a440Frequency: frequency(24)))
         let second = try XCTUnwrap(player.start(sound: "organ", a440Frequency: frequency(26)))
@@ -725,6 +736,28 @@ final class WidgetNoteSoundTests: XCTestCase {
         try widget.toggle(pitchIndex: 9, frequency: 440)
         XCTAssertTrue(widget.activePitches.isEmpty)
         XCTAssertEqual(host.samplers.first?.stopped, [69])
+    }
+
+    func testTogglingAnInstrumentCellOffReleasesItsToken() throws {
+        let host = FakeHost()
+        let player = MIDINotePlayer(host: host, tuning: try XCTUnwrap(InstrumentTuning.bundled),
+                                    perform: { $0() }, now: { 100 })
+        MIDINotePlayer.install(player)
+        WidgetSoundState.set("trumpet")
+        weak var observed: AnyObject?
+        let start = try XCTUnwrap(WidgetInstrumentHook.start)
+        WidgetInstrumentHook.start = { sound, frequency, ended in
+            let token = start(sound, frequency, ended)
+            observed = token
+            return token
+        }
+        let widget = WidgetTonePlayer.shared
+        try autoreleasepool {
+            try widget.toggle(pitchIndex: 9, frequency: 440)
+            XCTAssertNotNil(observed)
+            try widget.toggle(pitchIndex: 9, frequency: 440)
+        }
+        XCTAssertNil(observed)
     }
 
     func testTheWidgetsKeyComesFromTheTunedFrequency() throws {
