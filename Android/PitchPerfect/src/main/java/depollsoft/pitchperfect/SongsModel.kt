@@ -171,16 +171,21 @@ class SongsModel private constructor() {
     // MARK: - Editing
 
     /** Creates an empty list ordered after every existing custom list; returns its id. */
-    fun createList(name: String): String {
-        val normalized = normalizeName(name)
-        val id = slugId(normalized)
-        val list = SongList(id)
+    fun createList(name: String): String = storeNewList(normalizeName(name))
+
+    private fun storeNewList(
+        name: String,
+        songs: List<PitchedSong> = emptyList(),
+    ): String {
+        // The name setter stores as soon as the list has an id. Finish the list first.
+        val list = SongList()
+        list.name = name
+        list.songs.addAll(songs)
         list.order = nextOrder()
+        list.id = slugId(name)
         userDoc?.let { list.setParent(it) }
-        list.name = normalized
         list.storeValue()
-        songLists = songLists + (id to list)
-        return id
+        return list.id
     }
 
     fun renameList(
@@ -189,7 +194,6 @@ class SongsModel private constructor() {
     ) {
         val list = songLists[id] ?: return
         list.name = normalizeName(name)
-        list.storeValue()
         listsChanged.changed()
     }
 
@@ -202,15 +206,7 @@ class SongsModel private constructor() {
     fun duplicateList(id: String): String? {
         val source = songLists[id] ?: return null
         val name = copyNameFor(displayName(source))
-        val newId = slugId(name)
-        val copy = SongList(newId)
-        copy.order = nextOrder()
-        userDoc?.let { copy.setParent(it) }
-        copy.name = name
-        copy.songs.addAll(source.songs.map { copyOf(it) })
-        copy.storeValue()
-        songLists = songLists + (newId to copy)
-        return newId
+        return storeNewList(name, source.songs.map { copyOf(it) })
     }
 
     fun deleteList(id: String) {
