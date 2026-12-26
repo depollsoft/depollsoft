@@ -129,6 +129,7 @@ npm run deploy  # Deploy to Firebase
 
 ## PR Preview Deploys
 
+- To follow several Actions runs from this checkout, use `python3 scripts/ci/watch_runs.py <run-id> [<run-id> ...]` with an authenticated `gh`. It prints changed job and step summaries every two minutes by default. Adjust `--interval` and `--timeout` in seconds. It exits 0 only when every run succeeds, 1 on an unsuccessful conclusion, 2 on a read error and 124 on timeout. For a single run, `gh run watch <run-id> --compact --exit-status --interval 120` also works.
 - `.github/workflows/pr-preview.yml` builds private PR preview artifacts for same-repo mobile PRs and posts a sticky PR comment with APK download details plus `/deploy` instructions. Only the apps and platforms the PR changes are built and distributed: `scripts/ci/changed_apps.py` treats a file under one app's module as that app's, and everything else under `Android/` or `iOS/` as shared, which builds both apps. Android CI and iOS CI use the same selection for their test jobs.
 - Comment `/deploy` on a same-repo PR to queue `.github/workflows/deploy-pr-preview.yml`, which uploads the private Pitch Perfect and Tag Master builds to TestFlight and Play Internal Testing.
 - Required Actions secrets for preview deploys: `ANDROID_UPLOAD_KEYSTORE`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_CONTENT`, `MATCH_PASSWORD` and `MATCH_GIT_SSH_KEY`.
