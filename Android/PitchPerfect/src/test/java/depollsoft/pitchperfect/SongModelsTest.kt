@@ -9,9 +9,9 @@ import depollsoft.pitchperfect.ComposeScreens.Companion.song
 import depollsoft.pitchperfect.lib.Key
 import depollsoft.pitchperfect.lib.KeyType
 import org.junit.After
+import org.junit.Assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,9 +73,9 @@ class SongModelsTest {
         list.addSong(song("Amazing Grace"))
         list.moveUp(list.songs[1])
         list.moveDown(list.songs[0])
-        assertSame(blue, list.songs[0])
+        Assert.assertSame(blue, list.songs[0])
         list.sortSongs()
-        assertSame(blue, list.songs[1])
+        Assert.assertSame(blue, list.songs[1])
         assertEquals(6, writes())
         list.removeSong(blue)
         assertEquals(7, writes())
@@ -100,9 +100,9 @@ class SongModelsTest {
         val before = writes()
 
         list.sortSongs()
-        assertSame(first, list.songs[0])
-        assertSame(second, list.songs[1])
-        assertSame(blue, list.songs[2])
+        Assert.assertSame(first, list.songs[0])
+        Assert.assertSame(second, list.songs[1])
+        Assert.assertSame(blue, list.songs[2])
         assertEquals(before + 1, writes())
 
         list.sortSongs()
