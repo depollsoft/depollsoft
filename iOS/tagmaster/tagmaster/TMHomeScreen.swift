@@ -101,11 +101,12 @@ final class TMHomeModel: TMTagListing {
 
     func reload() {
         pendingRefresh = false
-        favorites = TMTagLists.ids(for: TMTagLists.favoriteKey)
-        teachableCount = TMTagLists.ids(for: TMTagLists.teachableKey).count
-        customKeys = TMTagLists.customKeys()
-        listNames = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, TMTagLists.name(for: $0)) })
-        listCounts = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, TMTagLists.ids(for: $0).count) })
+        let snapshot = TMTagLists.Snapshot()
+        favorites = snapshot.ids(for: TMTagLists.favoriteKey)
+        teachableCount = snapshot.ids(for: TMTagLists.teachableKey).count
+        customKeys = snapshot.customKeys
+        listNames = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, snapshot.name(for: $0)) })
+        listCounts = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, snapshot.ids(for: $0).count) })
         if !canEdit && isEditing { isEditing = false }
         syncSelection()
     }
