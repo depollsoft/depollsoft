@@ -22,7 +22,7 @@ python3 scripts/release/release.py validate
 python3 scripts/release/release.py plan --base origin/main
 ```
 
-Omit a platform's version flag to leave it out of the release. `--since` is required for a platform's first release; subsequent preparations use that platform's latest version tag. If the first iOS and Android releases have different baselines, use `--ios-since` and `--android-since`. Baselines must be ancestors of the preparation commit. The shared paths include PitchPerfectLib, depolllib, Android common libraries, and cloud services.
+Omit a platform's version flag to leave it out of the release. `--since` is required for a platform's first release; subsequent preparations use that platform's latest version tag. If the first iOS and Android releases have different baselines, use `--ios-since` and `--android-since`. Baselines must be ancestors of the preparation commit. Both apps include changes to PitchPerfectLib, depolllib, `iOS/shared`, Android common libraries, and App Engine in their release evidence. Only Pitch Perfect includes `shared/pitchperfect`, which holds assets used by its Android and iOS apps.
 
 Build numbers default to Unix seconds and can be overridden with `--build`. Confirm they exceed the latest uploaded build, including builds that have not shipped. The helper enforces increasing versions/builds against the previous plan and published tags. Store APIs remain the authority for uploads made outside this system. Production build overrides apply only to the selected Gradle module or Xcode scheme, including Pitch Perfect's iOS widget. Existing private preview numbering is unchanged.
 
@@ -30,7 +30,7 @@ Pitch Perfect Android includes its Wear OS companion. Both use the plan's Androi
 
 ## In-app changelogs
 
-Update the existing in-app changelog whenever preparing an Android release. `release.py prepare` writes the release plan and commit evidence; it does not update these resources.
+Update the existing in-app changelog whenever preparing an Android release. `release.py prepare` writes the release plan and commit evidence. Edit the XML resources separately. `release.py validate` checks that the displayed version and newest `<h5>Version ...</h5>` entry both match the Android plan.
 
 | App | Resource file | Displayed version keys |
 | --- | --- | --- |
