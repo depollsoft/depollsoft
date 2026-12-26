@@ -108,7 +108,11 @@ class SongList constructor() {
     ): Boolean = left.size == right.size && left.zip(right).all { sameSong(it.first, it.second) }
 
     fun sortSongs() {
-        songs.replaceWith(songs.sortedBy { it.name.lowercase() })
+        val current = songs
+        val sorted = current.sortedBy { it.name.lowercase() }
+        // PitchedSong equality uses IDs, which legacy songs can share.
+        if (sorted.indices.all { sorted[it] === current[it] }) return
+        current.replaceWith(sorted)
         changed()
     }
 
