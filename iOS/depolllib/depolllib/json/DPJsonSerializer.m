@@ -252,6 +252,7 @@ static NSNumber *kFalse;
             [result addObject:name];
         }
     }
+    free(properties);
     return result;
 }
 
@@ -337,10 +338,10 @@ static NSNumber *kFalse;
             constructor = [boxers objectForKey:[NSString stringWithUTF8String:[meth methodReturnType]]];
             if (constructor) {
                 propValue = constructor(returnValue);
-                free(returnValue);
             } else {
                 propValue = [NSValue valueWithBytes:returnValue objCType:[meth methodReturnType]];
             }
+            free(returnValue);
         } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
