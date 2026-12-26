@@ -97,11 +97,15 @@ public class ContentCacheFileProvider extends ContentProvider {
 
   private File getFile(Uri uri) {
     List<String> pathSegments = uri.getPathSegments();
+    // The URI is /extension/encoded-url/display-name. Use the same key as the preload.
+    if (pathSegments.size() < 2 || !pathSegments.get(0).matches("[A-Za-z0-9]+")) {
+      throw new IllegalArgumentException("Invalid cache file extension");
+    }
     Task<File> f = this
             .getCache()
             .loadContentPublic(
                     getFileName(uri),
-                    pathSegments.get(1), false);
+                    pathSegments.get(0), false);
     try {
       f.waitForCompletion();
     } catch (InterruptedException e) {
