@@ -501,15 +501,16 @@ def cli(argv=None):
     if len(args) == 2 and args[0] == '--delete':
         delete(args[1])
     elif len(args) == 2 and args[0] == '--shutdown':
-        try:
+        if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted':
+            try:
+                # Leave 30 seconds of the two-minute step for a slow Python or simctl launch.
+                shutdown(args[1], timeout=90)
+            except subprocess.TimeoutExpired as error:
+                # The disposable VM will be discarded. Keep its reservation.
+                print(f'::warning::Simulator shutdown timed out on hosted runner: {error}', flush=True)
+                return
+        else:
             shutdown(args[1])
-        except subprocess.TimeoutExpired as error:
-            if (os.environ.get('GITHUB_ACTIONS') != 'true'
-                    or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'):
-                raise
-            # The disposable VM will be discarded. Keep its reservation.
-            print(f'::warning::Simulator shutdown timed out on hosted runner: {error}', flush=True)
-            return
         (REGISTRY / (args[1] + '.json')).unlink(missing_ok=True)
     elif args == ['--template-key']:
         template_key()

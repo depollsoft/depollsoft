@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +65,21 @@ class HostedRunnerTests(unittest.TestCase):
                 diagnostic.return_value.start.assert_called_once()
                 diagnostic.return_value.join.assert_called_once_with(timeout=5)
 
+    def test_slow_hosted_shutdown_has_time_to_finish_within_the_workflow_deadline(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HOSTED), \
+                patch.object(ios_simulator, 'REGISTRY', Path(d)), \
+                patch.object(ios_simulator, 'shutdown') as stop:
+            ios_simulator.cli(['--shutdown', DEVICE])
+        stop.assert_called_once_with(DEVICE, timeout=90)
+
+    def test_expired_diagnostics_do_not_start_more_samples(self):
+        cancel = threading.Event()
+        with patch('ios_run.Path.open'), patch('ios_run.subprocess.check_output') as processes, \
+                patch('ios_run.subprocess.run', side_effect=lambda *a, **kw: cancel.set()) as command:
+            ios_run.sample_simulator_apps(DEVICE, cancelled=cancel)
+        command.assert_called_once()
+        processes.assert_not_called()
+
     def test_shutdown_timeout_only_warns_on_disposable_runner(self):
         for actions, runner in [('true', 'github-hosted'), ('true', 'self-hosted'), ('', 'github-hosted')]:
             env = {'GITHUB_ACTIONS': actions, 'RUNNER_ENVIRONMENT': runner}
@@ -118,7 +134,8 @@ class ReportTests(unittest.TestCase):
     def test_xccov_timeout_tool_failure_and_bad_json_leave_no_passing_coverage(self):
         self.metadata.touch()
         for failure in [subprocess.TimeoutExpired('xccov', 60), subprocess.CalledProcessError(1, 'xccov'),
-                        'partial', '{}', '{"lineCoverage": null}']:
+                        'partial', '{}', '{"lineCoverage": null}', '{"lineCoverage": 0, "targets": []}',
+                        '{"lineCoverage": 0.7, "targets": null}']:
             self.json.write_text('{"lineCoverage": 1}')
             self.text.write_text('100%')
             with self.subTest(failure=failure), redirect_stdout(io.StringIO()) as log, \
@@ -131,7 +148,7 @@ class ReportTests(unittest.TestCase):
 
     def test_one_bounded_xccov_call_produces_both_reports(self):
         self.metadata.touch()
-        raw = '{"lineCoverage": 0.5}'
+        raw = '{"lineCoverage": 0.5, "targets": [{"name": "App", "lineCoverage": 0.5}]}'
         with patch.dict(os.environ, {'XCRUN': 'fake'}), patch('subprocess.check_output', return_value=raw) as read:
             self.assertEqual(ios_test_results.main(['pitchperfect'], coverage=True), 0)
             read.assert_called_once_with(['fake', 'xccov', 'view', '--report', '--json', str(self.bundle)],

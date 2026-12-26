@@ -133,6 +133,9 @@ def export_coverage(scheme, bundle):
     fraction = report.get('lineCoverage') if isinstance(report, dict) else None
     if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
         raise ValueError('xccov returned missing or invalid lineCoverage')
+    targets = report.get('targets')
+    if not isinstance(targets, list) or not targets:
+        raise ValueError('xccov returned no coverage targets')
     rendered = format_coverage_report(report)
     Path(f'{scheme}-coverage.txt').write_text(rendered)
     Path(f'{scheme}-coverage.json').write_text(raw)

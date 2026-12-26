@@ -76,14 +76,18 @@ def sample_startup_stall(simulator, command_pid, elapsed):
         print(f'Startup stall probe unavailable: {error}', flush=True)
 
 
-def sample_simulator_apps(simulator, command_pid=None):
+def sample_simulator_apps(simulator, command_pid=None, cancelled=None):
     """Collect stacks from this device only, without delaying the watchdog."""
     try:
         stamp = time.time_ns()
         with Path(f'simulator-{simulator}-{stamp}-resources.txt').open('w') as resources:
             for command in [['uptime'], ['vm_stat'], ['sysctl', 'vm.swapusage'],
                             ['ps', '-axo', 'pid=,ppid=,%cpu=,%mem=,rss=,stat=,comm=']]:
+                if cancelled is not None and cancelled.is_set():
+                    return
                 subprocess.run(command, stdout=resources, stderr=resources, timeout=5)
+        if cancelled is not None and cancelled.is_set():
+            return
         processes = subprocess.check_output(['ps', '-axo', 'pid=,comm='], text=True, timeout=2)
         pids = [str(command_pid)] if command_pid else []
         for line in processes.splitlines():
@@ -95,6 +99,8 @@ def sample_simulator_apps(simulator, command_pid=None):
                 continue
             pids.append(pid)
         for pid in pids:
+            if cancelled is not None and cancelled.is_set():
+                return
             destination = Path(f'simulator-{simulator}-{stamp}-{pid}.sample.txt')
             subprocess.run(['sample', pid, '1', '10', '-mayDie', '-file', str(destination)],
                            capture_output=True, timeout=30, check=True)
@@ -155,6 +161,7 @@ def run(command, *,
     hosted = (keep_simulator_booted and os.environ.get('GITHUB_ACTIONS') == 'true'
               and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
     diagnostics = None
+    cancel_diagnostics = threading.Event()
     try:
         if simulator:
             ios_simulator.boot(simulator)
@@ -191,7 +198,7 @@ def run(command, *,
                     # Profiling competes with the simulator on small runners.
                     # Capture diagnostics only after deciding the run failed.
                     diagnostics = threading.Thread(
-                        target=sample_simulator_apps, args=(simulator, child.pid), daemon=hosted)
+                        target=sample_simulator_apps, args=(simulator, child.pid, cancel_diagnostics), daemon=hosted)
                     diagnostics.start()
 
         # Reading a line directly can block forever when XCTest or an inherited
@@ -275,6 +282,7 @@ def run(command, *,
                     if hosted and diagnostics is not None:
                         diagnostics.join(timeout=5)
                         if diagnostics.is_alive():
+                            cancel_diagnostics.set()
                             print('[ios_run] Stack capture still busy, proceeding to cleanup', flush=True)
         finally:
             if simulator and not keep_simulator_booted:

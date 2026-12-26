@@ -192,7 +192,8 @@ class NativeRunnerTests(unittest.TestCase):
         sys.path.insert(0, str(CI))
         import ios_run
         udid = '12345678-1234-1234-1234-123456789ABC'
-        with patch('ios_run.ios_simulator.boot') as boot, \
+        with patch.dict('os.environ', {'GITHUB_ACTIONS': ''}), \
+             patch('ios_run.ios_simulator.boot') as boot, \
              patch('ios_run.ios_simulator.shutdown') as shutdown:
             for expected in [0, 7]:
                 status = ios_run.run([sys.executable, '-c', f'raise SystemExit({expected})',
