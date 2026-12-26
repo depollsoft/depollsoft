@@ -117,6 +117,25 @@ def signal_command(child, signum):
             child.send_signal(signum)
 
 
+def settle_hosted_runner():
+    # bootstatus can finish while the VM is still heavily oversubscribed.
+    # Read the kernel's load average directly: even spawning ps can stall.
+    cores = os.cpu_count() or 1
+    started = time.monotonic()
+    while True:
+        try:
+            load = os.getloadavg()[0]
+        except OSError as error:
+            print(f'[ios_run] Host load unavailable: {error}', flush=True)
+            return
+        elapsed = time.monotonic() - started
+        remaining = 30 - elapsed
+        print(f'[ios_run] {elapsed:.0f}s after boot, host load {load:.1f} on {cores} CPUs', flush=True)
+        if load < 2 * cores or remaining <= 0:
+            return
+        time.sleep(min(5, remaining))
+
+
 def run(command, *,
         fail_fast=False, startup_timeout=300, launch_timeout=900, test_timeout=30, shutdown_timeout=15,
         keep_simulator_booted=False, startup_probe_seconds=0):
@@ -133,9 +152,14 @@ def run(command, *,
 
     signal.signal(signal.SIGINT, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
+    hosted = (keep_simulator_booted and os.environ.get('GITHUB_ACTIONS') == 'true'
+              and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
+    diagnostics = None
     try:
         if simulator:
             ios_simulator.boot(simulator)
+            if hosted:
+                settle_hosted_runner()
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  start_new_session=True,
                                  env=dict(os.environ, NSUnbufferedIO='YES'))
@@ -150,16 +174,25 @@ def run(command, *,
         decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
 
         def stop(reason):
-            nonlocal stopping
+            nonlocal stopping, diagnostics
             if stopping is None:
                 print('::error::' + reason, flush=True)
                 stopping = time.monotonic()
                 signal_command(child, signal.SIGINT)
                 if simulator:
+                    if hosted:
+                        # Leave evidence in the test log even if sampling fails.
+                        try:
+                            load = f'{os.getloadavg()[0]:.1f}'
+                        except OSError:
+                            load = 'unknown'
+                        print(f'[ios_run] pid={child.pid} elapsed={stopping - started:.1f}s '
+                              f'first_test_seen={first_test_seen} host_load={load}', flush=True)
                     # Profiling competes with the simulator on small runners.
                     # Capture diagnostics only after deciding the run failed.
-                    threading.Thread(target=sample_simulator_apps,
-                                     args=(simulator, child.pid)).start()
+                    diagnostics = threading.Thread(
+                        target=sample_simulator_apps, args=(simulator, child.pid), daemon=hosted)
+                    diagnostics.start()
 
         # Reading a line directly can block forever when XCTest or an inherited
         # output pipe hangs. Poll both the pipe and the process instead.
@@ -237,6 +270,12 @@ def run(command, *,
                         child.wait(timeout=5)
                 finally:
                     child.stdout.close()
+                    # Don't let diagnostic subprocesses hold up teardown on a
+                    # runner where even uptime or ps can time out.
+                    if hosted and diagnostics is not None:
+                        diagnostics.join(timeout=5)
+                        if diagnostics.is_alive():
+                            print('[ios_run] Stack capture still busy, proceeding to cleanup', flush=True)
         finally:
             if simulator and not keep_simulator_booted:
                 # A process-signal failure must not skip our device's cleanup.
