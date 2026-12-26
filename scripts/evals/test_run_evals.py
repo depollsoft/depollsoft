@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import run_evals
-from check_repo_invariants import checked_path, sources
+from check_repo_invariants import GUIDE, PROJECTS, WORKFLOW, checked_path, runner_docs, sources, swift
 
 
 class EvalTests(unittest.TestCase):
@@ -39,3 +39,48 @@ class EvalTests(unittest.TestCase):
         (self.root / 'iOS/build/Generated.swift').touch()
         (self.root / 'iOS/Source.swift').touch()
         self.assertEqual(list(sources(self.root)), ['iOS/Source.swift'])
+
+
+class InvariantTests(unittest.TestCase):
+    def test_only_the_apps_effective_swift_debug_condition_counts(self):
+        def project(app, project_flags, app_flags):
+            records = []
+            for name, flags in [(app, app_flags), (app + 'Tests', 'DEBUG'), ('Project', project_flags)]:
+                kind = 'PBXProject' if name == 'Project' else 'PBXNativeTarget'
+                setting = '' if flags is None else f'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "{flags}";'
+                records.append(f"""        {name} = {{
+            isa = {kind};
+            buildConfigurationList = {name}List;
+            name = {name};
+        }};
+        {name}List = {{
+            isa = XCConfigurationList;
+            buildConfigurations = ({name}Debug /* Debug */,);
+        }};
+        {name}Debug /* Debug */ = {{
+            isa = XCBuildConfiguration;
+            buildSettings = {{ {setting} }};
+            name = Debug;
+        }};""")
+            return '\n'.join(records)
+
+        for project_flags, app_flags, expected in [
+            (None, None, False),  # Only the test target defines DEBUG.
+            ('DEBUG', None, True),
+            ('DEBUG', 'FEATURE', False),
+            ('DEBUG', 'FEATURE $(inherited)', True),
+            (None, 'DEBUG', True),
+        ]:
+            with self.subTest(project=project_flags, app=app_flags):
+                files = {path: project(Path(path).parent.stem, project_flags, app_flags) for path in PROJECTS}
+                self.assertEqual(len(swift(files)), 0 if expected else len(PROJECTS))
+
+    def test_every_ios_job_uses_the_documented_build_runner(self):
+        guide = ('iOS builds, tests and screenshots use `xcode-27`.\n'
+                 'The signing job uses `macos-latest`.')
+        workflow = 'jobs:\n  build:\n    runs-on: xcode-27\n  test:\n    runs-on: xcode-27\n'
+        self.assertEqual(runner_docs({GUIDE: guide, WORKFLOW: workflow}), [])
+        for count in (1, 2):
+            with self.subTest(changed_jobs=count):
+                changed = workflow.replace('xcode-27', 'macos-latest', count)
+                self.assertTrue(runner_docs({GUIDE: guide, WORKFLOW: changed}))

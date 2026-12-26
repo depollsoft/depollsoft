@@ -48,13 +48,41 @@ def spm(files):
     return errors
 
 
+def app_has_debug(text, app):
+    # Follow the two configuration lists in Xcode's multiline object records.
+    records = re.findall(
+        r'(?ms)^([ \t]+)(\w+)[^=\n]*=\s*\{\s*'
+        r'(isa = (?:PBXProject|PBXNativeTarget|XCConfigurationList|XCBuildConfiguration);.*?)^\1\};',
+        text)
+    objects = {key: body for _, key, body in records}
+    conditions = {}
+    for body in objects.values():
+        if body.startswith('isa = PBXProject;'):
+            owner = 'project'
+        elif body.startswith('isa = PBXNativeTarget;') and re.search(rf'\bname = "?{re.escape(app)}"?;', body):
+            owner = 'app'
+        else:
+            continue
+        listing = re.search(r'buildConfigurationList = (\w+)', body)
+        debug = listing and re.search(r'(\w+) /\* Debug \*/', objects.get(listing[1], ''))
+        if not debug or debug[1] not in objects:
+            return False
+        setting = re.search(r'\bSWIFT_ACTIVE_COMPILATION_CONDITIONS\s*=\s*([^;]*);', objects[debug[1]])
+        conditions[owner] = setting[1] if setting else '$(inherited)'
+
+    # A target setting replaces the project setting unless it inherits explicitly.
+    if 'app' not in conditions or 'project' not in conditions:
+        return False
+    flags = conditions['app'].replace('${inherited}', '$(inherited)')
+    flags = flags.replace('$(inherited)', conditions['project'])
+    return 'DEBUG' in re.split(r'[\s",]+', flags.strip().strip('()'))
+
+
 def swift(files):
     errors = []
     for path in PROJECTS:
-        debug = re.findall(r'/\* Debug \*/\s*=\s*\{\s*isa\s*=\s*XCBuildConfiguration;'
-                           r'\s*buildSettings\s*=\s*\{([^}]+)', files[path])
-        if not any(re.search(r'SWIFT_ACTIVE_COMPILATION_CONDITIONS\s*=[^;]*\bDEBUG\b', body) for body in debug):
-            errors.append(f'{path}: Debug is missing the Swift DEBUG condition')
+        if not app_has_debug(files[path], Path(path).parent.stem):
+            errors.append(f'{path}: application Debug is missing the Swift DEBUG condition')
     for path, text in files.items():
         if path in PROJECTS or path == 'iOS/pitchperfect/pitchperfect/AdBanner.swift':
             continue
@@ -74,9 +102,10 @@ def android_auth(files):
 
 
 def runner_docs(files):
-    runners = set(re.findall(r'(?m)^\s*runs-on:\s*([\w.-]+)', files[WORKFLOW]))
-    if not any(f'`{runner}`' in files[GUIDE] for runner in runners):
-        return [f'{GUIDE}: check the iOS runner against {WORKFLOW} ({runners})']
+    runner = re.search(r'iOS builds, tests and screenshots use\s+`([\w.-]+)`', files[GUIDE])
+    jobs = re.findall(r'(?m)^[ \t]+runs-on:[ \t]*([^\n#]*)', files[WORKFLOW])
+    if not runner or not jobs or any(job.strip().strip('"\'') != runner[1] for job in jobs):
+        return [f'{GUIDE}: check the documented iOS build runner against {WORKFLOW} ({jobs})']
     return []
 
 
