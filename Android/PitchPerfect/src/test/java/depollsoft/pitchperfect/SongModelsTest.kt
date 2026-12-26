@@ -4,6 +4,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.SetOptions
+import depollsoft.lib.json.JsonSerializer
+import depollsoft.lib.toMap
 import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.ComposeScreens.Companion.song
 import depollsoft.pitchperfect.lib.Key
@@ -12,6 +14,8 @@ import org.junit.After
 import org.junit.Assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -209,8 +213,90 @@ class SongModelsTest {
     }
 
     @Test
+    fun savingAnUnchangedSongSucceedsWithoutWriting() {
+        val list = attachedList()
+        val original = song("Blue Skies", Key())
+        list.addSong(original)
+        val editor = SongEditorState(list, original.id)
+        val before = writes()
+
+        assertTrue(editor.save())
+        assertEquals(before, writes())
+    }
+
+    @Test
+    fun aTrimmedTitleAndAnEquivalentKeyDoNotRewriteTheSong() {
+        val list = attachedList()
+        val original = song("Blue Skies", Key())
+        list.addSong(original)
+        val editor = SongEditorState(list, original.id)
+        editor.titleChanged(TextFieldValue("  Blue Skies "))
+        editor.choose(Key.getMajorKeys()[7])
+        editor.choose(Key.getMajorKeys()[6])
+        assertNotSame(original.key, editor.key)
+        assertEquals(JsonSerializer.serialize(original.key).toMap(), JsonSerializer.serialize(editor.key).toMap())
+        val before = writes()
+
+        assertTrue(editor.save())
+        assertEquals(before, writes())
+    }
+
+    @Test
+    fun savingAnEqualKeyPreservesTheStoredAccidentalCount() {
+        val list = attachedList()
+        // Key.equals ignores the count, but the song stores it and retains its key on equal assignments.
+        val original = song("Blue Skies", Key().apply { numAccidentals = 1 })
+        list.addSong(original)
+        val editor = SongEditorState(list, original.id)
+        editor.choose(Key.getMajorKeys()[7])
+        editor.choose(Key.getMajorKeys()[6])
+        assertEquals(original.key, editor.key)
+        assertNotEquals(JsonSerializer.serialize(original.key).toMap(), JsonSerializer.serialize(editor.key).toMap())
+        val stored = JsonSerializer.serialize(original).toMap()
+        val before = writes()
+
+        assertTrue(editor.save())
+        assertEquals(stored, JsonSerializer.serialize(list.songs.single()).toMap())
+        assertEquals(before, writes())
+    }
+
+    @Test
+    fun changingOnlyTheNameOrOnlyTheKeyWritesOnceEach() {
+        val list = attachedList()
+        val original = song("Blue Skies", Key.getMajorKeys()[6])
+        list.addSong(original)
+        val editor = SongEditorState(list, original.id)
+        val before = writes()
+
+        editor.titleChanged(TextFieldValue("Blue Skies (tag)"))
+        assertTrue(editor.save())
+        assertEquals("Blue Skies (tag)", original.name)
+        assertEquals(before + 1, writes())
+
+        editor.choose(Key.getMinorKeys()[3])
+        assertTrue(editor.save())
+        assertEquals(Key.getMinorKeys()[3], original.key)
+        assertEquals(before + 2, writes())
+    }
+
+    @Test
+    fun savingAnUntouchedEditorAfterSyncRestoresTheDisplayedKey() {
+        val list = attachedList()
+        val original = song("Blue Skies", Key.getMajorKeys()[6])
+        list.addSong(original)
+        val editor = SongEditorState(list, original.id)
+        val synced = song("Blue Skies", Key.getMajorKeys()[3]).also { it.id = original.id }
+        list.songs.replaceWith(listOf(synced))
+        val before = writes()
+
+        assertTrue(editor.save())
+        assertEquals(editor.key, list.songs.single().key)
+        assertEquals(before + 1, writes())
+    }
+
+    @Test
     fun anEditSavedAfterASyncReplacedTheSongLandsOnTheListsCurrentCopy() {
-        val list = SongList("default")
+        val list = attachedList()
         val original = song("Blue Skies", Key.getMajorKeys()[6])
         list.addSong(original)
         val editor = SongEditorState(list, original.id)
@@ -219,23 +305,28 @@ class SongModelsTest {
         // Another device changed the key; the sync swaps in a new copy of the song.
         val synced = song("Blue Skies", Key.getMajorKeys()[3]).also { it.id = original.id }
         list.songs.replaceWith(listOf(synced))
+        val before = writes()
 
         assertTrue(editor.save())
+        assertEquals(before + 1, writes())
+        assertEquals(editor.key, list.songs.single().key)
         assertEquals("Blue Skies (tag)", list.songs.single().name)
         assertEquals(original.id, list.songs.single().id)
     }
 
     @Test
     fun anEditSavedAfterTheSongWasDeletedElsewherePutsItBack() {
-        val list = SongList("default")
+        val list = attachedList()
         val original = song("Blue Skies", Key.getMajorKeys()[6])
         list.addSong(original)
         val editor = SongEditorState(list, original.id)
         editor.titleChanged(TextFieldValue("Blue Skies (tag)"))
 
         list.songs.replaceWith(emptyList())
+        val before = writes()
 
         assertTrue(editor.save())
+        assertEquals(before + 1, writes())
         assertEquals("Blue Skies (tag)", list.songs.single().name)
         assertEquals(original.id, list.songs.single().id)
     }
