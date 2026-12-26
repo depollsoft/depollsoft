@@ -374,6 +374,8 @@ public struct DPAddableSongs {
     @objc public func renameList(_ list: DPSongList, to raw: String) -> Bool {
         let name = DPSongsModel.normalizeName(raw)
         guard validateName(name, excluding: list.id) == nil else { return false }
+        // String equality also matches distinct, canonically equivalent spellings.
+        if list.name.utf8.elementsEqual(name.utf8) { return true }
         list.name = name
         list.storeValue()
         postChanged()
