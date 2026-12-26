@@ -87,6 +87,8 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
 
     func testTappingARowOpensThatTag() {
         list()
+        controller.tm_didStep(toTagId: 1478)
+        XCTAssertTrue(navigator.shownTags.isEmpty)
         activateTagRow(1478)
         XCTAssertEqual(navigator.shownTags, [1478])
     }
@@ -95,6 +97,8 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         seedAfterglow()
         let list = TMScreens.list(key: TagListBehaviorTests.key)
         mountInNavigation(list)
+        list.tm_didStep(toTagId: 1478)
+        XCTAssertNil(list.router?.path.last?.tagModel)
         activateTagRow(1478)
         let detail = list.router?.path.last?.tagModel
         XCTAssertEqual(detail?.tagId, 1478)
