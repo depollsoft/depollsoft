@@ -9,6 +9,7 @@ import depollsoft.pitchperfect.ComposeScreens.Companion.song
 import depollsoft.pitchperfect.lib.Key
 import depollsoft.pitchperfect.lib.KeyType
 import org.junit.After
+import org.junit.Assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,14 +70,43 @@ class SongModelsTest {
         list.addSong(blue)
         list.addSong(blue)
         assertEquals("a song already in the list is not added twice", 2, writes())
-        list.addSong(song("Shenandoah"))
+        list.addSong(song("Amazing Grace"))
         list.moveUp(list.songs[1])
         list.moveDown(list.songs[0])
+        Assert.assertSame(blue, list.songs[0])
         list.sortSongs()
+        Assert.assertSame(blue, list.songs[1])
+        assertEquals(6, writes())
         list.removeSong(blue)
         assertEquals(7, writes())
         Mockito.verify(document, Mockito.atLeastOnce()).set(anyMap<String, Any>(), any(SetOptions::class.java))
         assertTrue("storing keeps the list in the saved map", SongsModel.get().songLists.containsKey("list-1"))
+    }
+
+    @Test
+    fun sortingAnEmptyListDoesNotWrite() {
+        val list = attachedList()
+        list.sortSongs()
+        assertEquals(0, writes())
+    }
+
+    @Test
+    fun sortingIsStableEvenWithDuplicateIdsAndOnlyWritesWhenOrderChanges() {
+        val list = attachedList()
+        val blue = song("Blue")
+        val first = song("amber").also { it.id = blue.id }
+        val second = song("AMBER").also { it.id = blue.id }
+        list.addSongs(listOf(blue, first, second))
+        val before = writes()
+
+        list.sortSongs()
+        Assert.assertSame(first, list.songs[0])
+        Assert.assertSame(second, list.songs[1])
+        Assert.assertSame(blue, list.songs[2])
+        assertEquals(before + 1, writes())
+
+        list.sortSongs()
+        assertEquals("an unchanged order is not stored again", before + 1, writes())
     }
 
     @Test
