@@ -7,13 +7,14 @@ from pathlib import Path
 import re
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 APPS = json.loads((Path(__file__).with_name('apps.json')).read_text())
-SHARED = ['iOS/depolllib', 'iOS/pitchperfect/pitchperfectlib', 'Android/PitchPerfectLib',
+SHARED = ['iOS/depolllib', 'iOS/shared', 'iOS/pitchperfect/pitchperfectlib', 'Android/PitchPerfectLib',
           'Android/DepollSoftCommon', 'Android/DepollSoftCompose',
           'Android/depollsoft.lib.kotlin', 'Android/build.gradle', 'Android/gradle',
-          'CloudCode', 'AppEngine']
+          'AppEngine']
 LIMITS = {'name': 30, 'subtitle': 30, 'description': 4000, 'keywords': 100,
           'promotional_text': 170, 'title': 30, 'short_description': 80, 'full_description': 4000}
 
@@ -37,6 +38,47 @@ def plan_path(app):
     return ROOT / 'releases' / app / 'release.json'
 
 
+def validate_notes_text(notes, label='Release notes'):
+    if not isinstance(notes, str) or not notes.strip() or len(notes) > 500:
+        raise ValueError(f'{label} must contain 1–500 characters, the Play limit')
+    if re.search(r'\b(TODO|TBD|PLACEHOLDER)\b', notes, re.I):
+        raise ValueError(f'Replace draft {label.lower()} before preparing a release')
+
+
+def validate_wear_notes(app):
+    wear = APPS[app].get('wear')
+    if wear:
+        validate_notes_text(wear.get('notes'), label=f'{app} Wear OS release notes')
+
+
+def validate_android_changelog(app, expected_version):
+    cfg = APPS[app].get('android_changelog')
+    if not cfg or not (ROOT / 'Android').is_dir():
+        return
+    xml_path = ROOT / cfg['file']
+    if not xml_path.is_file():
+        raise ValueError(f'{app}: missing Android version resource {cfg["file"]}')
+    try:
+        root = ET.parse(xml_path).getroot()
+    except ET.ParseError as error:
+        raise ValueError(f'{app}: invalid XML in {cfg["file"]}: {error}') from error
+    strings = {elem.attrib.get('name'): (elem.text or '') for elem in root.findall('string')}
+    key = cfg['version_key']
+    displayed = strings.get(key, '').strip()
+    if displayed != expected_version:
+        raise ValueError(
+            f'{app}: {cfg["file"]} string {key!r} is {displayed!r}, expected {expected_version!r}'
+        )
+    changelog = strings.get('Changelog', '')
+    headings = re.findall(r'<h5>\s*Version\s+([^<\s]+)\s*</h5>', changelog)
+    if not headings:
+        raise ValueError(f'{app}: {cfg["file"]} Changelog has no <h5>Version ...</h5> entries')
+    if headings[0] != expected_version:
+        raise ValueError(
+            f'{app}: newest Changelog entry in {cfg["file"]} is {headings[0]!r}, expected {expected_version!r}'
+        )
+
+
 def validate_plan(app, plan, previous=None):
     if plan.get('app') != app or plan.get('schema') != 1:
         raise ValueError('Release app/schema mismatch')
@@ -45,10 +87,7 @@ def validate_plan(app, plan, previous=None):
     platforms = plan['platforms']
     if not platforms or set(platforms) - {'ios', 'android'}:
         raise ValueError('Select ios and/or android')
-    if not isinstance(plan['notes'], str) or not plan['notes'].strip() or len(plan['notes']) > 500:
-        raise ValueError('Release notes must contain 1–500 characters, the Play limit')
-    if re.search(r'\b(TODO|TBD|PLACEHOLDER)\b', plan['notes'], re.I):
-        raise ValueError('Replace draft release notes before preparing a release')
+    validate_notes_text(plan['notes'])
     if set(plan['since']) != set(platforms):
         raise ValueError('Each platform needs a changelog baseline')
     for platform, values in platforms.items():
@@ -185,6 +224,17 @@ def fingerprint():
                                ':(exclude)**/__pycache__/**', ':(exclude)**/*.pyc')).encode()).hexdigest()
 
 
+def validate_all():
+    for app in APPS:
+        listing(app)
+        validate_wear_notes(app)
+        if plan_path(app).exists():
+            plan = json.loads(plan_path(app).read_text())
+            validate_plan(app, plan)
+            if 'android' in plan['platforms']:
+                validate_android_changelog(app, plan['platforms']['android']['version'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -212,10 +262,7 @@ def main():
     elif args.command == 'plan':
         print(json.dumps({'include': changed_plans(args.base, args.head)}))
     elif args.command == 'validate':
-        for app in APPS:
-            listing(app)
-            if plan_path(app).exists():
-                validate_plan(app, json.loads(plan_path(app).read_text()))
+        validate_all()
         print('Release plans and listing copy are valid')
     elif args.command == 'export':
         export(args.app, args.platform, args.output, args.allow_unplanned)

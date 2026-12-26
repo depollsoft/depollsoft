@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "description": "Repeatable, editable project-level evaluations converted from recurring agent failures in this repository. Each case maps to repo-local evidence (commits, PRs, docs, or tool contracts) and runs real tools against deterministic fixtures or the repository tree.",
+  "cases": [
+    {
+      "id": "ios-capture-skips-duo-only-runtime",
+      "category": "ios-tooling",
+      "severity": "high",
+      "evidence": "PR #98 (3f4e455e) introduced Xcode 27.1 with iPhone Duo's iOS 27.1 runtime whose only supportedDeviceType is iPhone Duo; capture.py::ios_runtime ignored supportedDeviceTypes and selected iOS 27.1 for iPhone 17 Pro Max / iPad Pro 13-inch (M5).",
+      "kind": "capture_ios_runtime",
+      "params": {
+        "sdk": "27.1",
+        "runtimes": [
+          {
+            "name": "iOS 27.0",
+            "version": "27.0",
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+            "isAvailable": true,
+            "supportedDeviceTypes": [
+              {"name": "iPhone 17 Pro Max", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"},
+              {"name": "iPad Pro 13-inch (M5)", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5"}
+            ]
+          },
+          {
+            "name": "iOS 27.1",
+            "version": "27.1",
+            "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-1",
+            "isAvailable": true,
+            "supportedDeviceTypes": [
+              {"name": "iPhone Duo", "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"}
+            ]
+          }
+        ],
+        "expected_runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+      }
+    },
+    {
+      "id": "ios-simulator-avoids-duo-only-runtime-by-default",
+      "category": "ios-tooling",
+      "severity": "high",
+      "evidence": "PR #98 (3f4e455e) and docs/iphone-duo.md note that 9 Pitch Perfect hosted tests and 1 Tag Master test fail on closed iPhone Duo; ios_simulator.py ranked runtimes purely by version and picked the Duo-only iOS 27.1 runtime locally when IOS_SIMULATOR_VERSION was unset.",
+      "kind": "ios_simulator_selection",
+      "params": {
+        "sdk": "27.1",
+        "devices": {
+          "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
+            {
+              "name": "iPhone Duo",
+              "udid": "duo-1",
+              "state": "Shutdown",
+              "isAvailable": true,
+              "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+            }
+          ],
+          "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+            {
+              "name": "iPhone 17e",
+              "udid": "17e-1",
+              "state": "Shutdown",
+              "isAvailable": true,
+              "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"
+            },
+            {
+              "name": "iPhone 17 Pro Max",
+              "udid": "17pm-1",
+              "state": "Shutdown",
+              "isAvailable": true,
+              "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
+            }
+          ]
+        },
+        "runtimes": [
+          {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-1", "buildversion": "24A94425"},
+          {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-0", "buildversion": "24A434"}
+        ],
+        "expected_default_runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+        "expected_default_model": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
+        "explicit_duo_model": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+        "expected_explicit_runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+      }
+    },
+    {
+      "id": "release-validate-catches-android-changelog-drift",
+      "category": "release-tooling",
+      "severity": "high",
+      "evidence": "prepare-release/SKILL.md and docs/releases.md require Android versionstrings.xml / versionStrings.xml and the top Changelog entry to match releases/<app>/release.json; release.py validate did not enforce this.",
+      "kind": "release_android_changelog_sync",
+      "params": {
+        "app": "pitchperfect",
+        "xml_relpath": "Android/PitchPerfect/src/main/res/values/versionstrings.xml",
+        "version_key": "app_version",
+        "old_version": "5.2.3",
+        "new_version": "5.2.4",
+        "build": 1800000000
+      }
+    },
+    {
+      "id": "release-prepare-captures-shared-ios-and-pitchperfect-assets",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "PR #85 (e06d4ad3) added shared/pitchperfect and PR #89/#98 added user-facing iOS/shared code, while PR #92 removed CloudCode; release.py/apps.json omitted shared/pitchperfect and iOS/shared from changes.md evidence and kept retired CloudCode.",
+      "kind": "release_evidence_paths",
+      "params": {
+        "app": "pitchperfect",
+        "tracked_files": [
+          "iOS/shared/ReviewPrompt.swift",
+          "shared/pitchperfect/instrument-tuning.json"
+        ],
+        "retired_paths": [
+          "CloudCode"
+        ]
+      }
+    },
+    {
+      "id": "release-validate-checks-wear-notes-constraints",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "PR #62 (2c93a61e) and PR #97 (fac3c266) export apps.json wear.notes to Play's wear:production track, subject to Play's 500-char non-placeholder limit; release.py validate skipped wear.notes.",
+      "kind": "release_wear_notes_validation",
+      "params": {
+        "invalid_notes": [
+          "",
+          "TODO: describe Wear OS fix",
+          "x501"
+        ]
+      }
+    },
+    {
+      "id": "review-module-imports-without-optional-certifi",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "Running python3 -m unittest discover -s scripts/release/tests with stock macOS Python failed 2 tests because review.py imported certifi eagerly at top level even for offline HTML/gallery paths.",
+      "kind": "review_offline_import",
+      "params": {
+        "sample_html": "<img src=\"https://example.com/icon\"><img data-screenshot-index=\"0\" src=\"https://example.com/shot=w526-h296\">",
+        "expected_urls": [
+          "https://example.com/shot=s1600"
+        ]
+      }
+    },
+    {
+      "id": "sensitive-files-guard-catches-leaks-and-generated-release-media",
+      "category": "repo-hygiene",
+      "severity": "high",
+      "evidence": "Commit cfdae998, PR #42 (fc346074), PR #54 (fdd47bf2), and docs/releases.md prohibit tracked credentials, user exports, and generated release media/venvs; check_sensitive_files.py had no tests and missed .pem keys and build/release or .venv-release commits.",
+      "kind": "sensitive_files_policy",
+      "params": {
+        "must_block": [
+          "Firebase/pitchperfect/allUsers",
+          "Firebase/tagmaster/users.json",
+          "Android/upload.keystore",
+          "iOS/AuthKey_123456.p8",
+          "secrets/private.pem",
+          ".env",
+          ".env.local",
+          "build/release/tagmaster-ios/index.html",
+          ".venv-release/bin/python"
+        ],
+        "must_allow": [
+          "Android/debug.jks",
+          ".env.example",
+          "Android/PitchPerfect/google-services.json",
+          "iOS/tagmaster/GoogleService-Info.plist",
+          "docs/releases.md"
+        ]
+      }
+    },
+    {
+      "id": "docs-guidance-freshness-matches-current-ci-and-agent-setup",
+      "category": "guidance",
+      "severity": "medium",
+      "evidence": "PR #92/#93/#94 consolidated agent guidance into AGENTS.md and PR #98 moved all iOS jobs off macos-latest to xcode-27 with Xcode 27.1; docs/public-repository.md drifted with macos-latest and no check verified doc freshness.",
+      "kind": "repo_invariant_live",
+      "params": {
+        "rule": "docs_guidance_freshness"
+      }
+    },
+    {
+      "id": "ios-spm-alignment-and-firebaseui-floor",
+      "category": "repo-invariants",
+      "severity": "high",
+      "evidence": "PR #91 (f73ac5da) and AGENTS.md require FirebaseUI-iOS >= 16.2.0 (Mac sign-in crash fix #1397) and aligned shared SPM versions across pitchperfect and tagmaster.",
+      "kind": "repo_invariant_with_mutations",
+      "params": {
+        "rule": "ios_spm_alignment_and_floor",
+        "mutations": [
+          {
+            "name": "downgrade_firebaseui_below_floor",
+            "file": "iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj",
+            "replace_from": "minimumVersion = 16.2.0;",
+            "replace_to": "minimumVersion = 16.1.0;"
+          },
+          {
+            "name": "diverge_firebase_sdk_across_projects",
+            "file": "iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj",
+            "replace_from": "minimumVersion = 13.2.0;",
+            "replace_to": "minimumVersion = 13.1.0;"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ios-swift-debug-flag-and-no-uiscreen-main",
+      "category": "repo-invariants",
+      "severity": "high",
+      "evidence": "PR #76 (a5c11c24) fixed missing DEBUG compilation condition in Pitch Perfect Swift builds; PR #98 (3f4e455e) and docs/iphone-duo.md ban UIScreen.main outside AdBanner.swift.",
+      "kind": "repo_invariant_with_mutations",
+      "params": {
+        "rule": "ios_swift_debug_and_duo_rules",
+        "mutations": [
+          {
+            "name": "drop_swift_debug_flag",
+            "file": "iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj",
+            "replace_from": "SWIFT_ACTIVE_COMPILATION_CONDITIONS = \"DEBUG $(inherited)\";",
+            "replace_to": "SWIFT_ACTIVE_COMPILATION_CONDITIONS = \"$(inherited)\";"
+          },
+          {
+            "name": "introduce_uiscreen_main_in_app_code",
+            "file": "iOS/tagmaster/tagmaster/TMShell.swift",
+            "append": "\n// eval-injected violation\nprivate let _evalScale = UIScreen.main.scale\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "android-shared-auth-dependency-alignment",
+      "category": "repo-invariants",
+      "severity": "medium",
+      "evidence": "PR #67 (fb13cb6f) fixed Google Sign-In NoClassDefFoundError caused by play-services-auth/firebase-ui-auth mismatch across Android apps.",
+      "kind": "repo_invariant_with_mutations",
+      "params": {
+        "rule": "android_auth_deps_aligned",
+        "mutations": [
+          {
+            "name": "diverge_play_services_auth_between_apps",
+            "file": "Android/TagMaster/build.gradle",
+            "replace_from": "com.google.android.gms:play-services-auth:22.0.0",
+            "replace_to": "com.google.android.gms:play-services-auth:21.6.0"
+          }
+        ]
+      }
+    },
+    {
+      "id": "changed-apps-selector-boundary-safety",
+      "category": "ci-tooling",
+      "severity": "high",
+      "evidence": "PR #71 (dfc14cd9) and PR #85 (e06d4ad3) established app/shared prefix boundaries and 300-file compare fallback in scripts/ci/changed_apps.py.",
+      "kind": "changed_apps_boundaries",
+      "params": {
+        "checks": [
+          {
+            "paths": ["Android/PitchPerfectLib/src/main/java/Note.java"],
+            "expected": {"android": ["pitchperfect", "tagmaster"], "ios": [], "shared": ["android"]}
+          },
+          {
+            "paths": ["iOS/pitchperfect/pitchperfectlib/DPNote.m"],
+            "expected": {"android": [], "ios": ["pitchperfect", "tagmaster"], "shared": ["ios"]}
+          },
+          {
+            "paths": ["shared/pitchperfect/instrument-tuning.json"],
+            "expected": {"android": ["pitchperfect"], "ios": ["pitchperfect"], "shared": []}
+          },
+          {
+            "paths": ["Android/TagMaster/src/main/java/A.kt"],
+            "expected": {"android": ["tagmaster"], "ios": [], "shared": []}
+          }
+        ]
+      }
+    }
+  ]
+}

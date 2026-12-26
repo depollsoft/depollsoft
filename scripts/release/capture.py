@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -88,18 +89,29 @@ def screenshot_path(app, platform, family, scene):
             else f'metadata/en-US/images/{family}/{ordered}.png')
 
 
-def ios_runtime(sdk, runtimes):
+def ios_runtime(sdk, runtimes, required_devices=None):
     sdk_version = tuple(map(int, sdk.split('.')))[:2]
     requested = os.environ.get('IOS_SIMULATOR_VERSION')
+    needed = set(required_devices) if required_devices is not None else {name for name, _ in IOS_DEVICES.values()}
     candidates = []
     for runtime in runtimes:
         version = tuple(map(int, runtime['version'].split('.')))[:2]
         if requested and version != tuple(map(int, requested.split('.')))[:2]:
             continue
+        identifier = runtime['identifier']
+        # Skip device-specific runtimes (such as ...SimRuntime.iOS-27-1-iPhone19-2).
+        if '.SimRuntime.iOS-' in identifier and not re.fullmatch(r'.*\.SimRuntime\.iOS-\d+-\d+(?:-\d+)?', identifier):
+            continue
+        supported = runtime.get('supportedDeviceTypes')
+        if supported:
+            supported_names = {entry.get('name') for entry in supported if isinstance(entry, dict)}
+            if not needed.issubset(supported_names):
+                continue
         if runtime.get('isAvailable') and 'iOS' in runtime['name'] and (26, 0) <= version <= sdk_version:
-            candidates.append((version, runtime['identifier']))
+            candidates.append((version, identifier))
     if not candidates:
-        raise ValueError('Install an iOS 26 or later simulator runtime supported by the selected Xcode; '
+        raise ValueError('Install an iOS 26 or later simulator runtime supported by the selected Xcode '
+                         'that supports the required capture devices; '
                          'set DEVELOPER_DIR explicitly to use a different toolchain')
     return max(candidates)[1]
 
