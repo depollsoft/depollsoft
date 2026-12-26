@@ -446,6 +446,32 @@ final class TMTagListsTests: XCTestCase {
 
     // MARK: - Storage
 
+    func testOneSnapshotKeepsNamesOrderAndMembershipTogetherAcrossEdits() {
+        TMTagLists.applyRemote(
+            lists: ["legacy": [7], "named": [3, 7], TMTagLists.favoriteKey: [3]],
+            info: ["empty": ["order": 0], "named": ["name": "First", "order": 1]]
+        )
+        let before = TMTagLists.Snapshot()
+        TMTagLists.applyRemote(
+            lists: ["named": [8]],
+            info: ["named": ["name": "Second", "order": 0]]
+        )
+
+        XCTAssertEqual(before.customKeys, ["empty", "named", "legacy"])
+        XCTAssertEqual(before.name(for: "named"), "First")
+        XCTAssertEqual(before.name(for: "legacy"), "legacy")
+        XCTAssertEqual(before.ids(for: "empty"), [])
+        XCTAssertEqual(before.ids(for: "named"), [3, 7])
+        XCTAssertEqual(before.ids(for: TMTagLists.favoriteKey), [3])
+
+        let after = TMTagLists.Snapshot()
+        XCTAssertEqual(after.allKeys, [TMTagLists.favoriteKey, TMTagLists.teachableKey, "named"])
+        XCTAssertEqual(after.name(for: "named"), "Second")
+        XCTAssertEqual(after.ids(for: "named"), [8])
+        XCTAssertEqual(TMTagLists.keysContaining(7), [])
+        XCTAssertEqual(TMTagLists.validateName("first", excluding: nil), .none)
+    }
+
     func testTheRegistryRoundTripsThroughUserDefaults() {
         let first = TMTagLists.createList(named: "Afterglow set")!
         let second = TMTagLists.createList(named: "Chorus warmups")!

@@ -49,10 +49,36 @@ public final class TMTagLists: NSObject {
         !reservedKeys.contains(key)
     }
 
+    /// One read of each defaults dictionary for a screen refresh or other bulk operation.
+    /// Keep this local to the operation so the next read sees edits from any source.
+    struct Snapshot {
+        private let lists: [String: Any]
+        private let info: [String: [String: Any]]
+        let customKeys: [String]
+
+        init() {
+            info = storedInfo()
+            lists = storedLists()
+            customKeys = orderedKeys(lists: lists, info: info)
+        }
+
+        var allKeys: [String] { [favoriteKey, teachableKey] + customKeys }
+
+        func ids(for key: String) -> [Int] {
+            TMTagLists.ids(from: lists[key]) ?? []
+        }
+
+        func name(for key: String) -> String {
+            TMTagLists.name(for: key, in: info)
+        }
+    }
+
     /// Ordered keys of the user-created lists.
     public static func customKeys() -> [String] {
-        let info = storedInfo()
-        let lists = storedLists()
+        Snapshot().customKeys
+    }
+
+    private static func orderedKeys(lists: [String: Any], info: [String: [String: Any]]) -> [String] {
         var seen = Set<String>()
         var ordered: [(Int, String, String)] = []
         for (key, entry) in info where isCustom(key) {
@@ -74,20 +100,24 @@ public final class TMTagLists: NSObject {
 
     /// Every list key in display order: favorites, teachable, then the custom lists.
     public static func allKeys() -> [String] {
-        [favoriteKey, teachableKey] + customKeys()
+        Snapshot().allKeys
     }
 
     /// The user-facing name of any list.
     public static func name(for key: String) -> String {
+        name(for: key, in: isCustom(key) ? storedInfo() : [:])
+    }
+
+    private static func name(for key: String, in info: [String: [String: Any]]) -> String {
         switch key {
         case favoriteKey: return "Favorites"
         case teachableKey: return "Teachable Tags"
-        default: return (storedInfo()[key]?["name"] as? String) ?? key
+        default: return (info[key]?["name"] as? String) ?? key
         }
     }
 
     public static func ids(for key: String) -> [Int] {
-        (storedLists()[key] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+        ids(from: storedLists()[key]) ?? []
     }
 
     public static func contains(_ tagId: Int, in key: String) -> Bool {
@@ -96,7 +126,8 @@ public final class TMTagLists: NSObject {
 
     /// The keys of every list containing `tagId`, in display order.
     public static func keysContaining(_ tagId: Int) -> [String] {
-        allKeys().filter { contains(tagId, in: $0) }
+        let snapshot = Snapshot()
+        return snapshot.allKeys.filter { snapshot.ids(for: $0).contains(tagId) }
     }
 
     // MARK: - Editing tags
@@ -160,7 +191,8 @@ public final class TMTagLists: NSObject {
         if normalized.count > maxNameLength { return .tooLong }
         let folded = normalized.lowercased()
         if ["favorites", "favorite", "teachable tags", "teachable"].contains(folded) { return .reserved }
-        for other in customKeys() where other != key && self.name(for: other).lowercased() == folded {
+        let snapshot = Snapshot()
+        for other in snapshot.customKeys where other != key && snapshot.name(for: other).lowercased() == folded {
             return .duplicate
         }
         return .none
@@ -240,7 +272,7 @@ public final class TMTagLists: NSObject {
         guard keys != current, keys.count == current.count, Set(keys) == Set(current) else { return false }
         var info = storedInfo()
         for (index, key) in keys.enumerated() {
-            info[key] = ["name": name(for: key), "order": index]
+            info[key] = ["name": name(for: key, in: info), "order": index]
         }
         UserDefaults.standard.set(info, forKey: infoDefaultsKey)
         saveInfo(keys: keys)
@@ -307,12 +339,13 @@ public final class TMTagLists: NSObject {
     /// The whole registry in cloud shape, for seeding a brand-new user document.
     static func remotePayload() -> [String: Any] {
         var lists: [String: [Int]] = [:]
-        for key in allKeys() {
-            lists[key] = ids(for: key)
+        let snapshot = Snapshot()
+        for key in snapshot.allKeys {
+            lists[key] = snapshot.ids(for: key)
         }
         var info: [String: Any] = [:]
-        for (index, key) in customKeys().enumerated() {
-            info[key] = ["name": name(for: key), "order": index]
+        for (index, key) in snapshot.customKeys.enumerated() {
+            info[key] = ["name": snapshot.name(for: key), "order": index]
         }
         return ["lists": lists, "listInfo": info]
     }
