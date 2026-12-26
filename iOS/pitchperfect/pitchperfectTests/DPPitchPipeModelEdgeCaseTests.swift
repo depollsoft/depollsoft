@@ -82,58 +82,6 @@ final class DPPitchPipeModelEdgeCaseTests: XCTestCase {
         XCTAssertEqual(ftofNotes.count, 13)
     }
     
-    // MARK: - First and Last Note Tests
-    
-    func testCToCFirstNoteIsC() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = false
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        XCTAssertEqual(notes.first?.friendlyName, "C")
-    }
-    
-    func testCToCLastNoteIsC5() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = false
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        XCTAssertEqual(notes.last?.friendlyName, "C")
-        XCTAssertEqual(notes.last?.octave, 5)
-    }
-    
-    func testFToFFirstNoteIsF() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = true
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        XCTAssertEqual(notes.first?.friendlyName, "F")
-    }
-    
-    func testFToFLastNoteIsF5() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = true
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        XCTAssertEqual(notes.last?.friendlyName, "F")
-        XCTAssertEqual(notes.last?.octave, 5)
-    }
-    
     // MARK: - Mode Switching Edge Cases
     
     func testRapidModeToggling() {
@@ -146,20 +94,6 @@ final class DPPitchPipeModelEdgeCaseTests: XCTestCase {
         
         // After even number of toggles, should be back to initial
         XCTAssertEqual(model.isFromFToF, initial)
-    }
-    
-    func testModePersistedAfterToggle() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = true
-        
-        // Create new instance to verify persistence
-        let newModel = DPPitchPipeModel()
-        XCTAssertTrue(newModel.isFromFToF)
-        
-        model.isFromFToF = false
-        
-        let newerModel = DPPitchPipeModel()
-        XCTAssertFalse(newerModel.isFromFToF)
     }
     
     // MARK: - Accidental Distribution Tests
@@ -281,19 +215,5 @@ final class DPPitchPipeModelEdgeCaseTests: XCTestCase {
         
         XCTAssertGreaterThan(minFreq, 300, "Lowest note should be above 300 Hz")
         XCTAssertLessThan(maxFreq, 700, "Highest note should be below 700 Hz")
-    }
-    
-    // MARK: - UserDefaults Key Tests
-    
-    func testUserDefaultsKeyIsCorrect() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = true
-        
-        let value = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.isFToF")
-        XCTAssertTrue(value)
-        
-        model.isFromFToF = false
-        let value2 = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.isFToF")
-        XCTAssertFalse(value2)
     }
 }

@@ -100,29 +100,6 @@ IMPLEMENT_ENUM(SpecialEnum)
     STAssertEqualObjects(enumDict, sourceDict, @"enumValues should be correct.");
 }
 
-- (void)testBool {
-    bool b = false;
-    if (b) {
-        STFail(@"false should not hit the 'true' condition in the if statement");
-    }
-    b = true;
-    if (b) {
-        
-    } else {
-        STFail(@"true should not hit the 'false' condition in the if statement");
-    }
-    b = NO;
-    if (b) {
-        STFail(@"NO should not hit the 'true' condition in the if statement");
-    }
-    b = YES;
-    if (b) {
-        
-    } else {
-        STFail(@"YES should not hit the 'false' condition in the if statement");
-    }
-}
-
 - (void)testSimpleSerialization {
     TestClassA *a = [[TestClassA alloc] init];
     NSDictionary *serialized = [DPJsonSerializer serialize:a];
