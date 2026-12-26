@@ -96,7 +96,12 @@ def swift(files):
 
 def android_auth(files):
     artifact = re.compile(r"""(?m)^\s*implementation\s*\(?['"]([^:'"]+:[^:'"]+):([^'"]+)['"]""")
-    dependencies = {path: dict(artifact.findall(files[path])) for path in GRADLE}
+    # Keep quoted coordinates and paths intact, including glob patterns containing /*.
+    tokens = re.compile(r"""('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/""", re.S)
+    dependencies = {}
+    for path in GRADLE:
+        active = tokens.sub(lambda match: match[1] or ' ', files[path])
+        dependencies[path] = dict(artifact.findall(active))
     return compare(dependencies,
                    ('com.firebaseui:firebase-ui-auth', 'com.google.android.gms:play-services-auth'))
 

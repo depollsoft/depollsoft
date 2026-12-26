@@ -6,7 +6,9 @@ import tempfile
 import unittest
 
 import run_evals
-from check_repo_invariants import GUIDE, PROJECTS, WORKFLOW, checked_path, runner_docs, sources, swift
+from check_repo_invariants import (
+    GRADLE, GUIDE, PROJECTS, WORKFLOW, android_auth, checked_path, runner_docs, sources, swift,
+)
 
 
 class EvalTests(unittest.TestCase):
@@ -42,6 +44,18 @@ class EvalTests(unittest.TestCase):
 
 
 class InvariantTests(unittest.TestCase):
+    def test_commented_auth_dependencies_are_not_declarations(self):
+        active = "implementation 'com.google.android.gms:play-services-auth:2.0'"
+        prefix = "implementation 'com.firebaseui:firebase-ui-auth:1.0'\n"
+        files = {path: prefix + active for path in GRADLE}
+        self.assertEqual(android_auth(files), [])
+        path = GRADLE[-1]
+        files[path] = prefix + '/* disabled\n' + active + '\n*/'
+        self.assertTrue(android_auth(files))
+        files[path] = prefix + 'def path = "assets/**"\n' + active + '\n/*\n' + active.replace('2.0', '1.0') + '\n*/'
+        self.assertEqual(android_auth(files), [])
+
+
     def test_only_the_apps_effective_swift_debug_condition_counts(self):
         def project(app, project_flags, app_flags):
             records = []
