@@ -68,11 +68,15 @@ jobs:
             const files = await github.paginate(github.rest.pulls.listFiles, {
               ...context.repo, pull_number: pr.number, per_page: 100,
             });
-            // Match ios.yml's path filters. Copy-only release PRs do not run iOS CI.
-            const testsExpected = files.some(({filename}) =>
-              filename.startsWith('iOS/') || filename.startsWith('scripts/ci/') ||
-              filename === '.github/workflows/ios.yml' ||
-              filename === '.github/workflows/ios-app-tests.yml');
+            // Match ios.yml's pull_request paths, including both sides of a rename.
+            const triggersIOS = path =>
+              path.startsWith('iOS/') ||
+              path === '.github/workflows/ios.yml' ||
+              path === '.github/workflows/ios-app-tests.yml' ||
+              /^scripts\/ci\/ios_[^/]*\.py$/.test(path) ||
+              path === 'scripts/ci/changed_apps.py';
+            const testsExpected = files.some(({filename, previous_filename}) =>
+              triggersIOS(filename) || (previous_filename && triggersIOS(previous_filename)));
             if (!testsExpected) return;
             for (let attempt = 0; attempt < 180; attempt++) {
               const {data} = await github.rest.actions.listWorkflowRuns({
