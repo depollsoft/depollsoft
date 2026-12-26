@@ -2,6 +2,9 @@ package depollsoft.pitchperfect
 
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
 import depollsoft.lib.activity.RichApplication
 import depollsoft.lib.json.JsonSerializer
@@ -235,6 +238,7 @@ class SongsModelSetListsTest {
         val user = Mockito.mock(DocumentReference::class.java)
         val collection = Mockito.mock(CollectionReference::class.java)
         val documents = mutableMapOf<String, DocumentReference>()
+        Mockito.`when`(user.path).thenReturn("users/owner")
         Mockito.`when`(user.collection("songLists")).thenReturn(collection)
         Mockito.`when`(collection.document(Mockito.anyString())).thenAnswer {
             documents.getOrPut(it.getArgument(0)) { Mockito.mock(DocumentReference::class.java) }
@@ -244,7 +248,7 @@ class SongsModelSetListsTest {
     }
 
     @Test
-    fun creatingAndRenamingSendOneMergeEachAndNoOpRenamesSendNone() {
+    fun createStoresTheWholeListAndRenameUpdatesOnlyItsName() {
         val documents = attachDocuments()
         val id = model.createList(" Saturday   show ")
         val document = documents.getValue(id)
@@ -252,9 +256,96 @@ class SongsModelSetListsTest {
         Mockito.verify(document).set(fields, SetOptions.merge())
 
         model.renameList(id, " Sunday   show ")
-        Mockito.verify(document).set(fields + ("name" to "Sunday show"), SetOptions.merge())
+        Mockito.verify(document).update(mapOf("name" to "Sunday show"))
         model.renameList(id, "Sunday show")
         Mockito.verifyNoMoreInteractions(document)
+    }
+
+    @Test
+    fun reorderUpdatesOnlyPositionEvenIfAnotherDeviceHasChangedTheSongs() {
+        val documents = attachDocuments()
+        val first = model.createList("First")
+        val second = model.createList("Second")
+        val a = documents.getValue(first)
+        val b = documents.getValue(second)
+        Mockito.clearInvocations(a, b)
+
+        withLocalWrites(1) { model.reorderLists(listOf(second, first)) }
+
+        Mockito.verify(a).update("order", 1L)
+        Mockito.verify(b).update("order", 0L)
+        Mockito.verifyNoMoreInteractions(a, b)
+    }
+
+    @Test
+    fun detachSeversOldReferencesIncludingAnOutstandingUndo() {
+        val documents = attachDocuments()
+        val id = model.createList("Local")
+        val removed = model.createList("Removed")
+        val deleted = model.songLists.getValue(removed)
+        model.deleteList(removed)
+        val previous = documents.values.toTypedArray()
+        Mockito.clearInvocations(*previous)
+
+        model.detachFromFirestore()
+        model.renameList(id, "Offline")
+        model.defaultSongList.addSong(song("One"))
+        model.restoreList(deleted)
+        Mockito.verifyNoInteractions(*previous)
+
+        val rebound = attachDocuments()
+        model.renameList(id, "Reattached")
+        Mockito.verify(rebound.getValue(id)).update(mapOf("name" to "Reattached"))
+        Mockito.verifyNoInteractions(*previous)
+    }
+
+    @Test
+    fun undoCannotUploadListsFromAnotherAccount() {
+        attachDocuments()
+        val id = model.createList("Private list")
+        val list = model.songLists.getValue(id)
+        model.deleteList(id)
+        model.detachFromFirestore()
+        val next = attachDocuments()
+        model.restoreList(list)
+        assertFalse(model.songLists.containsKey(id))
+        next[id]?.let { Mockito.verifyNoInteractions(it) }
+    }
+
+    @Test
+    fun queuedSnapshotFromAnEarlierAttachmentIsIgnoredEvenWithTheSameDocument() {
+        val callbacks = mutableListOf<EventListener<QuerySnapshot>>()
+        val collection = Mockito.mock(CollectionReference::class.java) { call ->
+            when (call.method.name) {
+                "addSnapshotListener" -> {
+                    callbacks.add(call.getArgument(1))
+                    Mockito.mock(ListenerRegistration::class.java)
+                }
+                "document" -> Mockito.mock(DocumentReference::class.java)
+                else -> Mockito.RETURNS_DEFAULTS.answer(call)
+            }
+        }
+        val owner = Mockito.mock(DocumentReference::class.java)
+        Mockito.`when`(owner.path).thenReturn("users/owner")
+        Mockito.`when`(owner.collection("songLists")).thenReturn(collection)
+        model.attachToFirestore(owner, "owner", store = false)
+        model.detachFromFirestore()
+        model.attachToFirestore(owner, "owner", store = false)
+        assertEquals(2, callbacks.size)
+
+        val stale = Mockito.mock(QuerySnapshot::class.java)
+        callbacks.first().onEvent(stale, null)
+        Mockito.verifyNoInteractions(stale)
+    }
+
+    @Test
+    fun storedCustomListsWithoutTheDefaultStillOpenToMySongs() {
+        val custom = SongList("custom")
+        Preferences.set("depollsoft.pitchperfect.SongLists", mapOf(custom.id to custom))
+        val reloaded = SongsModel::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+
+        assertEquals(SongsModel.DEFAULT_ID, reloaded.currentList.id)
+        assertEquals(listOf(SongsModel.DEFAULT_ID, "custom"), reloaded.orderedLists.map { it.id })
     }
 
     @Test

@@ -2,12 +2,14 @@ package depollsoft.pitchperfect
 
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.getField
 import depollsoft.lib.json.JsonSerializer
 import depollsoft.lib.state.StateField
 import depollsoft.lib.state.StateList
 import depollsoft.lib.toMap
+import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.lib.PitchedSong
 import org.json.JSONObject
 import java.util.Collections
@@ -23,6 +25,7 @@ import java.util.IdentityHashMap
  */
 class SongList constructor() {
     private var reference: DocumentReference? = null
+    private var homeEdits: HomeEdits? = null
     lateinit var id: String
 
     private val nameField = StateField("")
@@ -31,7 +34,7 @@ class SongList constructor() {
         set(value) {
             if (nameField.get() == value) return
             nameField.set(value)
-            changed()
+            store(Change.NAME)
         }
 
     private val songsField = StateField(StateList<PitchedSong>())
@@ -67,19 +70,29 @@ class SongList constructor() {
         restore(snapshot)
     }
 
-    fun setParent(userRef: DocumentReference) {
-        this.reference = userRef.collection("songLists").document(id)
+    fun setParent(userRef: DocumentReference?) {
+        homeEdits?.stop()
+        reference = userRef?.collection("songLists")?.document(id)
+        homeEdits = if (id == SongsModel.DEFAULT_ID && userRef != null) {
+            HomeEdits(requireNotNull(reference), userRef.path)
+        } else null
+    }
+
+    internal fun hasPendingHomeEdits() = homeEdits?.pending?.isNotEmpty() == true
+
+    internal fun resumeHomeEdits() {
+        homeEdits?.flush()
     }
 
     fun restore(snapshot: DocumentSnapshot) {
         @Suppress("UNCHECKED_CAST")
-        val rawSongs = snapshot.getField<Any>("songs")!! as List<Any>
+        val rawSongs = (homeEdits?.pending?.get("songs") ?: snapshot.getField<Any>("songs")!!) as List<Any>
         try {
             // Set the guard before changing name: a name change is stored, and storing it
             // unguarded would feed the snapshot straight back into Firestore before the songs
             // have been restored.
             isRestoring.set(true)
-            name = snapshot.getString("name")!!
+            name = homeEdits?.pending?.get("name") as? String ?: snapshot.getString("name")!!
             order = snapshot.getLong("order")
             val newSongs =
                 rawSongs.map {
@@ -210,9 +223,7 @@ class SongList constructor() {
     /** Stores the list after a change made to one of its songs. */
     fun notifyOfChange() = changed()
 
-    private fun changed() {
-        if (!isRestoring.get()!! && this::id.isInitialized) storeValue()
-    }
+    private fun changed() = store(Change.SONGS)
 
     /**
      * Set once the list has been deleted. A stale holder — an editor opened on one of its songs,
@@ -229,6 +240,10 @@ class SongList constructor() {
         reference?.delete()
     }
 
+    /** A pending Undo must not restore one account's songs into another account. */
+    internal fun belongsTo(userRef: DocumentReference?): Boolean =
+        reference == userRef?.collection("songLists")?.document(id)
+
     /** Lets an undone delete write again. */
     fun undelete() {
         isDeleted = false
@@ -237,22 +252,105 @@ class SongList constructor() {
     /** Drops the list from this device without touching the server: it was never there. */
     fun discardLocally() {
         isDeleted = true
+        setParent(null)
         stopPlaying()
     }
 
-    fun storeValue() {
-        if (isDeleted || !this::id.isInitialized || !SongsModel.isInitialized) {
+    private enum class Change { CREATE, NAME, SONGS }
+
+    /** Creation, explicit account seeding and Undo supply all required fields. */
+    fun storeValue() = store(Change.CREATE)
+
+    /** The model stores the entire local map once after ordering all the lists. */
+    internal fun storeOrder(index: Long) {
+        order = index
+        if (!isDeleted) reference?.update("order", index)
+    }
+
+    private fun serializedSongs() = songs.map { JsonSerializer.serialize(it).toMap() }
+
+    private fun fields() = mutableMapOf<String, Any>("name" to name, "songs" to serializedSongs()).apply {
+        order?.let { put("order", it) }
+    }
+
+    private fun store(change: Change) {
+        if (isRestoring.get() == true || isDeleted || !this::id.isInitialized || !SongsModel.isInitialized) return
+        val model = SongsModel.get()
+        model.songLists = model.songLists + (id to this)
+        val document = reference ?: return
+        if (change == Change.CREATE) {
+            document.set(fields(), SetOptions.merge())
             return
         }
-        SongsModel.get().songLists = SongsModel.get().songLists + (id to this)
-        val dict =
-            mutableMapOf<String, Any>(
-                "name" to name,
-                "songs" to songs.map { JsonSerializer.serialize(it).toMap() },
-            )
-        // Left out rather than written as null: the write is a merge, and an older app version
-        // that stores only {name, songs} must not be able to erase an order this one set.
-        order?.let { dict["order"] = it }
-        reference?.set(dict, SetOptions.merge())
+
+        // An update preserves independent edits and cannot revive a deleted custom list.
+        val patch = if (change == Change.NAME) mapOf("name" to name) else mapOf("songs" to serializedSongs())
+        homeEdits?.let { return it.enqueue(patch) }
+        document.update(patch)
+    }
+}
+
+/**
+ * Unlike a custom list, My Songs has to work even if its document is missing. Serialize
+ * its writes so a slow create cannot race a later edit. Only the fields the user changed
+ * are kept until acknowledged, scoped to this owner, including across an offline restart.
+ * Firestore delivers these completions on the main thread.
+ */
+private class HomeEdits(
+    private val document: DocumentReference,
+    owner: String,
+) {
+    private val key = "depollsoft.pitchperfect.PendingHome.$owner"
+    var pending = Preferences.get<String?>(key)?.let { JSONObject(it).toMap() }.orEmpty()
+        private set
+    private var busy = false
+    private var stopped = false
+
+    fun stop() {
+        stopped = true
+    }
+
+    fun enqueue(patch: Map<String, Any>) {
+        pending = pending + patch
+        save()
+        flush()
+    }
+
+    private fun save() {
+        Preferences.set(key, if (pending.isEmpty()) null else JSONObject(pending).toString())
+    }
+
+    fun flush(retry: Boolean = true) {
+        if (busy || stopped || pending.isEmpty()) return
+        busy = true
+        val sent = pending
+        document.update(sent).addOnCompleteListener { result ->
+            if (stopped) return@addOnCompleteListener
+            val code = (result.exception as? FirebaseFirestoreException)?.code
+            if (code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                finish(sent, result.isSuccessful, retry)
+                return@addOnCompleteListener
+            }
+
+            // Recheck existence atomically. Another device may have created the document
+            // while we were offline. Never seed it with the previous owner's values.
+            val latest = pending
+            val initial = mapOf("name" to "Default", "songs" to emptyList<Any>()) + latest
+            document.firestore.runTransaction { tx ->
+                if (tx.get(document).exists()) tx.update(document, latest) else tx.set(document, initial)
+            }.addOnCompleteListener { finish(latest, it.isSuccessful, retry) }
+        }
+    }
+
+    private fun finish(sent: Map<String, Any?>, success: Boolean, retry: Boolean) {
+        if (stopped) return
+        busy = false
+        if (!success) {
+            if (retry) flush(retry = false)
+            return
+        }
+        pending = pending.filter { (field, value) -> sent[field] != value }
+        save()
+        flush()
     }
 }
