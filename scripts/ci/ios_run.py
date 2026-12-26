@@ -76,18 +76,14 @@ def sample_startup_stall(simulator, command_pid, elapsed):
         print(f'Startup stall probe unavailable: {error}', flush=True)
 
 
-def sample_simulator_apps(simulator, command_pid=None, cancelled=None):
+def sample_simulator_apps(simulator, command_pid=None):
     """Collect stacks from this device only, without delaying the watchdog."""
     try:
         stamp = time.time_ns()
         with Path(f'simulator-{simulator}-{stamp}-resources.txt').open('w') as resources:
             for command in [['uptime'], ['vm_stat'], ['sysctl', 'vm.swapusage'],
                             ['ps', '-axo', 'pid=,ppid=,%cpu=,%mem=,rss=,stat=,comm=']]:
-                if cancelled is not None and cancelled.is_set():
-                    return
                 subprocess.run(command, stdout=resources, stderr=resources, timeout=5)
-        if cancelled is not None and cancelled.is_set():
-            return
         processes = subprocess.check_output(['ps', '-axo', 'pid=,comm='], text=True, timeout=2)
         pids = [str(command_pid)] if command_pid else []
         for line in processes.splitlines():
@@ -99,8 +95,6 @@ def sample_simulator_apps(simulator, command_pid=None, cancelled=None):
                 continue
             pids.append(pid)
         for pid in pids:
-            if cancelled is not None and cancelled.is_set():
-                return
             destination = Path(f'simulator-{simulator}-{stamp}-{pid}.sample.txt')
             subprocess.run(['sample', pid, '1', '10', '-mayDie', '-file', str(destination)],
                            capture_output=True, timeout=30, check=True)
@@ -121,6 +115,29 @@ def signal_command(child, signum):
         # process group or escalate permissions to reach a system helper.
         if child.poll() is None:
             child.send_signal(signum)
+
+
+def start_diagnostics(simulator, pid):
+    # Give the sampler and its tools their own process group. A stuck child must
+    # not be left competing with result extraction after the watchdog returns.
+    try:
+        return subprocess.Popen([sys.executable, '-B', __file__, '--sample-simulator', simulator, str(pid)],
+                                start_new_session=True)
+    except OSError as error:
+        print(f'Cannot start diagnostic sampler: {error}', flush=True)
+        return None
+
+
+def finish_diagnostics(worker):
+    try:
+        worker.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        print('[ios_run] Stopping slow diagnostics before cleanup', flush=True)
+        signal_command(worker, signal.SIGKILL)
+        try:
+            worker.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            print('[ios_run] Diagnostic sampler did not exit promptly', flush=True)
 
 
 def settle_hosted_runner():
@@ -161,7 +178,6 @@ def run(command, *,
     hosted = (keep_simulator_booted and os.environ.get('GITHUB_ACTIONS') == 'true'
               and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
     diagnostics = None
-    cancel_diagnostics = threading.Event()
     try:
         if simulator:
             ios_simulator.boot(simulator)
@@ -195,11 +211,9 @@ def run(command, *,
                             load = 'unknown'
                         print(f'[ios_run] pid={child.pid} elapsed={stopping - started:.1f}s '
                               f'first_test_seen={first_test_seen} host_load={load}', flush=True)
-                    # Profiling competes with the simulator on small runners.
-                    # Capture diagnostics only after deciding the run failed.
-                    diagnostics = threading.Thread(
-                        target=sample_simulator_apps, args=(simulator, child.pid, cancel_diagnostics), daemon=hosted)
-                    diagnostics.start()
+                        diagnostics = start_diagnostics(simulator, child.pid)
+                    else:
+                        threading.Thread(target=sample_simulator_apps, args=(simulator, child.pid)).start()
 
         # Reading a line directly can block forever when XCTest or an inherited
         # output pipe hangs. Poll both the pipe and the process instead.
@@ -277,13 +291,8 @@ def run(command, *,
                         child.wait(timeout=5)
                 finally:
                     child.stdout.close()
-                    # Don't let diagnostic subprocesses hold up teardown on a
-                    # runner where even uptime or ps can time out.
-                    if hosted and diagnostics is not None:
-                        diagnostics.join(timeout=5)
-                        if diagnostics.is_alive():
-                            cancel_diagnostics.set()
-                            print('[ios_run] Stack capture still busy, proceeding to cleanup', flush=True)
+                    if diagnostics is not None:
+                        finish_diagnostics(diagnostics)
         finally:
             if simulator and not keep_simulator_booted:
                 # A process-signal failure must not skip our device's cleanup.
@@ -293,6 +302,9 @@ def run(command, *,
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--sample-simulator':
+        sample_simulator_apps(sys.argv[2], int(sys.argv[3]))
+        raise SystemExit(0)
     if len(sys.argv) < 2:
         raise SystemExit('Provide a command to run')
     try:

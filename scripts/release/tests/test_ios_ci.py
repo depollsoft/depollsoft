@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -56,14 +55,14 @@ class HostedRunnerTests(unittest.TestCase):
         for line, reason, seen in [('Testing started', 'did not start a test', False),
                                    ("Test Case '-[AdSubscriptionTests testPurchase]' started.", 'test budget', True)]:
             with self.subTest(line=line), patch('os.getloadavg', return_value=(1, 0, 0)), \
-                    patch('ios_run.threading.Thread') as diagnostic:
+                    patch('ios_run.start_diagnostics') as diagnostic:
                 status, log = self.run_fake(f'import time; print({line!r}, flush=True); time.sleep(5)')
                 self.assertNotEqual(status, 0)
                 self.assertIn(reason, log)
                 self.assertIn(f'first_test_seen={seen} host_load=1.0', log)
-                self.assertTrue(diagnostic.call_args.kwargs.get('daemon'))
-                diagnostic.return_value.start.assert_called_once()
-                diagnostic.return_value.join.assert_called_once_with(timeout=5)
+                diagnostic.assert_called_once()
+                self.assertEqual(diagnostic.call_args.args[0], DEVICE)
+                diagnostic.return_value.wait.assert_called_once_with(timeout=5)
 
     def test_slow_hosted_shutdown_has_time_to_finish_within_the_workflow_deadline(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HOSTED), \
@@ -72,13 +71,14 @@ class HostedRunnerTests(unittest.TestCase):
             ios_simulator.cli(['--shutdown', DEVICE])
         stop.assert_called_once_with(DEVICE, timeout=90)
 
-    def test_expired_diagnostics_do_not_start_more_samples(self):
-        cancel = threading.Event()
-        with patch('ios_run.Path.open'), patch('ios_run.subprocess.check_output') as processes, \
-                patch('ios_run.subprocess.run', side_effect=lambda *a, **kw: cancel.set()) as command:
-            ios_run.sample_simulator_apps(DEVICE, cancelled=cancel)
-        command.assert_called_once()
-        processes.assert_not_called()
+    def test_expired_diagnostics_stop_the_whole_sampler_group(self):
+        with patch('ios_run.subprocess.Popen') as start, patch('ios_run.os.killpg') as kill:
+            worker = ios_run.start_diagnostics(DEVICE, 1234)
+            self.assertTrue(start.call_args.kwargs['start_new_session'])
+            worker.wait.side_effect = [subprocess.TimeoutExpired('sample', 5), -9]
+            ios_run.finish_diagnostics(worker)
+            kill.assert_called_once_with(worker.pid, ios_run.signal.SIGKILL)
+            self.assertEqual([c.kwargs['timeout'] for c in worker.wait.call_args_list], [5, 2])
 
     def test_shutdown_timeout_only_warns_on_disposable_runner(self):
         for actions, runner in [('true', 'github-hosted'), ('true', 'self-hosted'), ('', 'github-hosted')]:
