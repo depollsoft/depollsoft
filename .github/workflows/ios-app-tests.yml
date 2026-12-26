@@ -178,13 +178,15 @@ jobs:
       # build-for-testing: booting it concurrently with xcodebuild on a 14 GiB /
       # 3-vCPU VM causes heavy memory swap-thrashing that inflates builds from
       # ~2.5m to 9m+.
+      # Extended builds only compile. They need a concrete destination but
+      # never boot it, so let the downstream test jobs restore the template.
       - name: Resolve simulator template key
         id: sim_key
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && !inputs.extended-ui
         run: python3 ../scripts/ci/ios_simulator.py --template-key
 
       - name: Cache pre-booted iOS Simulator
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && !inputs.extended-ui
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/depollsoft-sim-template
@@ -193,26 +195,28 @@ jobs:
       - name: Prepare iOS Simulator
         id: build_simulator
         run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
+          if [ "${{ steps.sim_key.outcome }}" = success ]; then
             python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
           else
             python3 ../scripts/ci/ios_simulator.py
           fi
 
       - name: Build app test targets
+        # A UI build can replace the host app and remove its embedded unit
+        # tests. Build the optional UI runner first and the hosted tests last.
+        # The *UITests schemes also supply StoreScreenshotTests for release capture.
+        if: inputs.extended-ui
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
           set -euo pipefail
-          # pitchperfect.xcscheme builds and tests both pitchperfectTests and
-          # pitchperfectlibTests; tagmaster.xcscheme builds tagmasterTests only.
           # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
           # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
           xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
-            -scheme "$IOS_APP" \
+            -scheme "${IOS_APP}UITests" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
             COMPILER_INDEX_STORE_ENABLE=NO \
@@ -221,20 +225,8 @@ jobs:
             COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
           du -sh "$PWD/.xcode-cas" 2>/dev/null || true
 
-      # The behavioural XCUITest suites were migrated to in-process XCTest
-      # unit tests (pitchperfectTests / tagmasterTests), which run on every
-      # PR above. What remains in the UITests bundles is the residue that
-      # needs a real app launch (launch metrics, software keyboard, rotation
-      # hit targets, system sheets, store screenshot capture). Those live in
-      # separate *UITests schemes and build/run only when `extended-ui` is set
-      # (weekly schedule and workflow_dispatch).
-      #
-      # Do NOT delete the pitchperfectUITests or tagmasterUITests schemes:
-      # scripts/release/capture.py uses them (scripts/release/apps.json
-      # ios_scheme) to run `-only-testing:<app>UITests/StoreScreenshotTests`
-      # for store screenshots.
-      - name: Build optional UI tests
-        if: inputs.extended-ui
+      # Pitch Perfect also builds pitchperfectlibTests in its main scheme.
+      - name: Build unit test targets
         env:
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
@@ -243,7 +235,7 @@ jobs:
             -derivedDataPath DerivedData -workspace iOS.xcworkspace \
             -clonedSourcePackagesDirPath SourcePackages \
             -disableAutomaticPackageResolution -skipPackagePluginValidation \
-            -scheme "${IOS_APP}UITests" \
+            -scheme "$IOS_APP" \
             -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
             COMPILER_INDEX_STORE_ENABLE=NO \

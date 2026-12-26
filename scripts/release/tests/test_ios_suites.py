@@ -88,6 +88,29 @@ class ParallelSuiteTests(unittest.TestCase):
                 path.write_bytes(plistlib.dumps(data))
                 validate_products(selection, folder)
 
+    def test_ui_rebuild_cannot_leave_a_stale_hosted_test_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            products = Path(directory)
+            debug = products / 'Debug-iphonesimulator'
+            for scheme, host in [('tagmaster', 'tagmaster.app'),
+                                 ('tagmasterUITests', 'tagmasterUITests-Runner.app')]:
+                target = 'tagmasterTests' if scheme == 'tagmaster' else scheme
+                bundle = debug / host / 'PlugIns' / f'{target}.xctest'
+                bundle.mkdir(parents=True)
+                data = {
+                    '__xctestrun_metadata__': {'CodeCoverageBuildableInfos': [{'Name': 'App'}]},
+                    target: {
+                        'TestHostPath': f'__TESTROOT__/Debug-iphonesimulator/{host}',
+                        'TestBundlePath': f'__TESTHOST__/PlugIns/{target}.xctest',
+                    },
+                }
+                (products / f'{scheme}_iphonesimulator27.1-arm64.xctestrun').write_bytes(plistlib.dumps(data))
+            selection = matrix(True, app='tagmaster')
+            validate_products(selection, products)
+            (debug / 'tagmaster.app/PlugIns/tagmasterTests.xctest').rmdir()
+            with self.assertRaisesRegex(ValueError, 'missing test bundle .*tagmasterTests.xctest'):
+                validate_products(selection, products)
+
     def write_result(self, folder, suite, classname=None, duration=1, passed_targets=None):
         targets = list(SUITES[suite][1]) if passed_targets is None else list(passed_targets)
         (folder / f'{suite}-summary.json').write_text(json.dumps({
