@@ -73,9 +73,12 @@ class ListModel private constructor(
         return reorder(baseline, order)
     }
 
-    fun add(id: Int) {
+    fun add(id: Int) = insert(id, store.size)
+
+    /** Undo may arrive after the list has shrunk or the tag has already been restored. */
+    internal fun insert(id: Int, index: Int) {
         if (store.contains(id)) return
-        store.add(id)
+        store.add(index.coerceIn(0, store.size), id)
         changed()
     }
 

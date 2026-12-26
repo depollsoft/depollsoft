@@ -182,6 +182,34 @@ class SavedListReorderTest {
 
     @Test fun drop_writes_preferences_and_firestore_once_with_existing_contract() {
         val model = model()
+        assertSingleWrite(model) {
+            val baseline = model.snapshot()
+            assertTrue(model.reorder(baseline, listOf(4, 2, 3, 1)))
+            assertFalse(model.reorder(model.snapshot(), model.ids.toList()))
+            assertFalse(model.reorder(baseline, baseline.ids))
+        }
+    }
+
+    @Test fun undo_inserts_into_the_latest_order_and_never_moves_an_already_restored_tag() {
+        val model = model()
+        model.remove(2)
+        model.ids = listOf(4, 9, 3, 1)
+        assertSingleWrite(model) {
+            model.insert(2, 1)
+            model.insert(2, 3)
+        }
+        assertEquals(listOf(4, 2, 9, 3, 1), model.ids.toList())
+    }
+
+    @Test fun undo_appends_if_the_original_index_is_past_the_end() {
+        val model = model()
+        model.remove(3)
+        model.ids = listOf(9)
+        model.insert(3, 2)
+        assertEquals(listOf(9, 3), model.ids.toList())
+    }
+
+    private fun assertSingleWrite(model: ListModel, change: () -> Unit) {
         val auth = mock(FirebaseAuth::class.java)
         val user = mock(FirebaseUser::class.java)
         val firestore = mock(FirebaseFirestore::class.java)
@@ -196,16 +224,13 @@ class SavedListReorderTest {
                 mockStatic(Preferences::class.java).use { prefs ->
                     ListModel.setTestMode(false)
                     try {
-                        val baseline = model.snapshot()
-                        assertTrue(model.reorder(baseline, listOf(4, 2, 3, 1)))
+                        change()
                         prefs.verify({ Preferences.setAsync(eq("tagmaster.lists"), any()) }, times(1))
                         verify(document, times(1)).set(
                             // The write sends a snapshot of the ids, not the live collection.
                             mapOf("lists" to mapOf("reorder-test" to model.ids.toList())),
                             SetOptions.mergeFields("lists.reorder-test"),
                         )
-                        assertFalse(model.reorder(model.snapshot(), model.ids.toList()))
-                        assertFalse(model.reorder(baseline, baseline.ids))
                         prefs.verifyNoMoreInteractions()
                         verifyNoMoreInteractions(document)
                     } finally {

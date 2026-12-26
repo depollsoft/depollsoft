@@ -147,12 +147,14 @@ class TagDetailActivityScreenTest : ComposeScreenTest() {
         detail()
         customAction("chip:$key", string(R.string.list_chip_remove, "Afterglow set"))
         assertEquals(listOf(1, 2), ListModel(key).ids.toList())
+        val beforeUndo = ListModel(key).snapshot()
         compose
             .onAllNodes(hasText(string(R.string.list_undo)))
             .onFirst()
             .performSemanticsAction(SemanticsActions.OnClick)
         idle()
         assertEquals(listOf(1, fixture.id, 2), ListModel(key).ids.toList())
+        assertEquals(beforeUndo.revision + 1, ListModel(key).snapshot().revision)
     }
 
     @Test
