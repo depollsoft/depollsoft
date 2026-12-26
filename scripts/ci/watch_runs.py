@@ -32,7 +32,12 @@ def watch(run_ids, interval, timeout):
             try:
                 raw = subprocess.check_output(
                     ['gh', 'run', 'view', str(run_id), '--json', 'attempt,status,conclusion,jobs'],
-                    timeout=min(remaining, 60))
+                    # gh can print a usage hint to stderr on every successful poll.
+                    stderr=subprocess.PIPE, text=True, timeout=min(remaining, 60))
+            except subprocess.CalledProcessError as error:
+                detail = (error.stderr or '').strip() or str(error)
+                print(f'Cannot read run {run_id}: {detail}', file=sys.stderr)
+                return 2
             except subprocess.TimeoutExpired:
                 print(f'Timed out reading run {run_id}', file=sys.stderr)
                 return 124

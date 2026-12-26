@@ -59,6 +59,14 @@ class WatchRunsTests(unittest.TestCase):
                 patch.object(watch_runs.subprocess, 'check_output', return_value='{}'):
             self.assertEqual(watch_runs.main(), 2)
 
+    def test_failed_read_reports_the_cli_error(self):
+        error = watch_runs.subprocess.CalledProcessError(1, 'gh', stderr='no access')
+        with patch.object(watch_runs.subprocess, 'check_output', side_effect=error) as gh, \
+                redirect_stderr(StringIO()) as err:
+            self.assertEqual(watch_runs.watch([42], 30, 60), 2)
+        self.assertEqual(gh.call_args.kwargs['stderr'], watch_runs.subprocess.PIPE)
+        self.assertIn('run 42: no access', err.getvalue())
+
     def test_hung_read_fails_with_timeout(self):
         with patch.object(watch_runs.subprocess, 'check_output',
                           side_effect=watch_runs.subprocess.TimeoutExpired('gh', 60)), \
