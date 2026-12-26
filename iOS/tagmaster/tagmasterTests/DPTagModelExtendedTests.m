@@ -145,10 +145,21 @@
 }
 
 - (void)testKeyNoteRejectsEmptyAndMalformedKeys {
-    for (NSString *key in @[@"", @"  ", @"Major:", @": Minor", @":", @"H", @"B?", @"Chorus", @"C::"]) {
+    for (NSString *key in @[@"", @"  ", @"Major:", @": Minor", @":", @"H", @"B?", @"Chorus", @"C::", @"A B", @"D b", @"Major: C Minor"]) {
         self.tag.writtenKey = key;
         XCTAssertNil([self.tag keyNote], @"Invalid key: %@", key);
     }
+}
+
+- (void)testKeyNoteAcceptsTheCatalogModeBeforeOrAfterTheNote {
+    self.tag.writtenKey = @"Bb";
+    DPNote *flat = [self.tag keyNote];
+    for (NSString *key in @[@"Major:Bb", @"Major Bb", @"minor: B♭", @"Bb: Major", @"Bb Minor:"]) {
+        self.tag.writtenKey = key;
+        XCTAssertEqualObjects([self.tag keyNote], flat, @"Key: %@", key);
+    }
+    self.tag.writtenKey = @"Minor: F#";
+    XCTAssertEqualObjects([self.tag keyNote].accidental, [DPAccidental enumWithInt:Sharp]);
 }
 
 - (void)testKeyNoteAcceptsUnicodeAccidentals {

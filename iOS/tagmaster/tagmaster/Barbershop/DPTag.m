@@ -399,14 +399,14 @@ NSString *const API_URI_STRING = @"https://www.barbershoptags.com/api.php?client
     static NSRegularExpression *pattern;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        pattern = [NSRegularExpression regularExpressionWithPattern:@"^([A-G])(?:\\s*([B#♭♯]))?(?:\\s*(?::\\s*)?(?:MAJOR|MINOR))?\\s*:?$"
+        pattern = [NSRegularExpression regularExpressionWithPattern:@"^(?:(MAJOR|MINOR)(?:\\s*:\\s*|\\s+))?([A-G])([B#♭♯]?)(?:\\s*(?::\\s*)?(MAJOR|MINOR))?\\s*:?$"
                                                            options:0 error:nil];
     });
     NSTextCheckingResult *match = [pattern firstMatchInString:key options:0 range:NSMakeRange(0, key.length)];
-    if (!match) return nil;
-    NSString *name = [key substringWithRange:[match rangeAtIndex:1]];
-    NSRange accidentalRange = [match rangeAtIndex:2];
-    NSString *symbol = accidentalRange.location == NSNotFound ? nil : [key substringWithRange:accidentalRange];
+    // The catalog uses both “Major:Bb” and “Bb Major”, never a mode on both sides.
+    if (!match || ([match rangeAtIndex:1].length && [match rangeAtIndex:4].length)) return nil;
+    NSString *name = [key substringWithRange:[match rangeAtIndex:2]];
+    NSString *symbol = [key substringWithRange:[match rangeAtIndex:3]];
     BOOL sharp = [symbol isEqualToString:@"#"] || [symbol isEqualToString:@"♯"];
     DPAccidental *accidental = [DPAccidental enumWithInt:symbol.length == 0 ? Natural : (sharp ? Sharp : Flat)];
     return [DPNote findNoteWithName:name accidental:accidental octave:4];

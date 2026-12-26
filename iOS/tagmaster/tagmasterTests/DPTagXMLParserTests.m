@@ -35,6 +35,19 @@
     XCTAssertEqualObjects(((DPTag *)result.tags.lastObject).title, @"Second");
 }
 
+- (void)testInvalidLocationsAreOmittedAndTheNextFieldsStillParse {
+    NSString *xml = @"<tags count='1'><tag>"
+                     "<Lead type='mp3'>https://[invalid</Lead><Title>Kept</Title>"
+                     "<SheetMusic type='pdf'>https://[</SheetMusic>"
+                     "</tag></tags>";
+    DPTagQueryResult *result = [[DPTagXMLParser new] parseWithData:[xml dataUsingEncoding:NSUTF8StringEncoding]].firstObject;
+    DPTag *tag = result.tags.firstObject;
+    XCTAssertEqualObjects(tag.title, @"Kept");
+    XCTAssertNil(tag.leadTrackUri);
+    XCTAssertNil(tag.sheetMusicUri);
+    XCTAssertEqual(tag.tracks.count, 0);
+}
+
 - (void)testParseSimpleXMLPayload {
     NSString *xml = @
     "<tags count=\"1\" available=\"1\">"

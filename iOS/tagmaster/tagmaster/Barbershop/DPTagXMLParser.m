@@ -134,6 +134,7 @@
             DPRemoteLocation *location = result.lastObject;
             location.uri = [NSURL URLWithString:data];
             [result removeLastObject];
+            if (!location.uri || ![result.lastObject isKindOfClass:DPTag.class]) return;
             DPTag *tag = result.lastObject;
             if ([elementName isEqualToString:@"SheetMusic"]) {
                 tag.sheetMusicUri = location;

@@ -48,9 +48,12 @@ final class TagDetailModelTests: XCTestCase {
     private var shownLists: [String] = []
     private var sheets: [TMSheetMusicDocument] = []
     private var files: [String] = []
+    private var originalListOwner: String?
 
     override func setUp() {
         super.setUp()
+        originalListOwner = UserDefaults.standard.string(forKey: TMTagLists.syncedUidDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: TMTagLists.syncedUidDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsInfoDefaultsKey)
         loader = TMControlledTagLoader()
@@ -66,6 +69,8 @@ final class TagDetailModelTests: XCTestCase {
         files.forEach { try? FileManager.default.removeItem(atPath: $0) }
         UserDefaults.standard.removeObject(forKey: TMListsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsInfoDefaultsKey)
+        DPAppDelegate.disconnectLists()
+        UserDefaults.standard.set(originalListOwner, forKey: TMTagLists.syncedUidDefaultsKey)
         model = nil
         loader = nil
         super.tearDown()
@@ -527,6 +532,78 @@ final class TagDetailModelTests: XCTestCase {
         XCTAssertNil(model.error)
     }
 
+    func testLeavingTheDetailAbandonsOutstandingSummaryWorkEvenAfterReturning() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: try tagWithSheet(1809))
+        model.screenAppeared()
+        model.summary.openSheetMusic { _ in Data("pdf".utf8) }
+        model.summary.rate(4) { _, _ in false }
+        model.screenDisappeared()
+        model.screenAppeared()
+        XCTAssertFalse(model.summary.sheetMusicBusy)
+        spin(until: { !model.busy.isBusy })
+        XCTAssertFalse(model.summary.ratingBusy)
+        XCTAssertTrue(sheets.isEmpty)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.busy.settled, 3)
+    }
+
+    func testACoveredTagStillRecordsItsSuccessfulRating() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.screenAppeared()
+        model.summary.rate(4) { _, _ in true }
+        model.screenDisappeared()
+        spin(until: { !model.busy.isBusy })
+        model.screenAppeared()
+        XCTAssertTrue(model.summary.rated)
+        XCTAssertNil(model.error)
+    }
+
+    func testAnOldRetryCannotSendAfterLeavingAndReturningToTheDetail() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.screenAppeared()
+        var attempts = 0
+        model.summary.rate(4) { _, _ in attempts += 1; return false }
+        spin(until: { model.error != nil })
+        let retry = try XCTUnwrap(model.error?.retry)
+        model.screenDisappeared()
+        model.screenAppeared()
+        retry()
+        spin(until: { !model.busy.isBusy })
+        XCTAssertNil(model.error)
+        XCTAssertEqual(attempts, 1)
+    }
+
+    func testCarryingADetailBetweenShellsKeepsItsSheetRequest() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: try tagWithSheet(1809))
+        model.screenAppeared("old")
+        model.summary.openSheetMusic { _ in Data("pdf".utf8) }
+        model.carryAcross()
+        model.screenDisappeared("old")
+        model.screenAppeared("new")
+        spin(until: { !model.busy.isBusy })
+        XCTAssertEqual(sheets.count, 1)
+    }
+
+    func testSwitchingTagsDismissesAndInvalidatesPreviousActions() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.showActions()
+        let addFavorite = model.tagActions[0].handler
+        model.showListPicker()
+        model.sharePresented = true
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        XCTAssertFalse(model.actionsPresented)
+        XCTAssertNil(model.pickerSource)
+        XCTAssertFalse(model.sharePresented)
+        addFavorite()
+        XCTAssertFalse(model.isFavorite)
+    }
+
     private func tagWithSheet(_ id: Int32) throws -> DPTag {
         let loaded = tag(id)
         let sheet = DPRemoteLocation()
@@ -635,11 +712,41 @@ final class TagDetailModelTests: XCTestCase {
         XCTAssertFalse(model.undoManager.canRedo)
     }
 
+    func testUndoDoesNotUploadALocalFavoriteAfterFirstSignIn() {
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [42])
+    }
+
+    func testUndoDoesNotUploadASignedOutEditAfterReconnectingToTheSameAccount() {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        DPAppDelegate.disconnectLists()
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [42])
+    }
+
+    func testUndoSurvivesAnEchoAndRepeatedSignInCallbackForTheCurrentAccount() {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [1809, 42])
+    }
+
+    private func removeFavoriteBeforeConnecting() {
+        TMTagLists.setIds([1809, 42], for: TMTagLists.favoriteKey)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: TMTagLists.favoriteKey)
+    }
+
+    private func connectAndUndo(expected: [Int]) {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        DPAppDelegate.handleUserSnapshot(exists: true, fromCache: false,
+                                         lists: [TMTagLists.favoriteKey: [42]], info: nil,
+                                         prefetch: { _ in }, seed: { XCTFail("Existing account") })
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: TMTagLists.favoriteKey), expected)
+    }
+
     func testUndoDoesNotCarryTagsToAnotherAccount() {
-        let defaults = UserDefaults.standard
-        let owner = TMTagLists.syncedUidDefaultsKey
-        let previous = defaults.string(forKey: owner)
-        defer { defaults.set(previous, forKey: owner) }
         TMTagLists.prepareLocalLists(forUid: "first")
         TMTagLists.add(1809, to: TMTagLists.teachableKey)
         model.show(tagId: 1809)

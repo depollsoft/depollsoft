@@ -99,21 +99,12 @@ final class TagSummaryModel {
     /// A freshly loaded tag (a refresh included) offers Rate again, as UIKit's did.
     func tagDidLoad() { ratedTagId = nil }
 
-    /// An alert or action sheet may outlive the tag it belongs to, even if the
-    /// user has since stepped back to the same cached tag.
-    private func forCurrentTag(_ action: @escaping (TagSummaryModel) -> Void) -> () -> Void {
-        let generation = detail?.requestGeneration
-        return { [weak self, weak tag] in
-            guard let self, let tag, self.tag === tag, self.detail?.requestGeneration == generation else { return }
-            action(self)
-        }
-    }
-
     /// The rating sheet, top to bottom.
     var ratingActions: [TMSheetAction] {
-        [5, 4, 3, 2, 1].map { stars in
+        guard let detail else { return [] }
+        return [5, 4, 3, 2, 1].map { stars in
             TMSheetAction(title: stars == 1 ? "1 star" : "\(stars) stars",
-                          handler: forCurrentTag { $0.rate(stars) })
+                          handler: detail.forCurrentTag { $0.summary.rate(stars) })
         } + [TMSheetAction(title: "Cancel", style: .cancel) {}]
     }
 
@@ -124,7 +115,8 @@ final class TagSummaryModel {
 
     /// Sends a rating. Completion (and any retry) happen on the main queue.
     func rate(_ stars: Int, perform: ((DPTag, Int) -> Bool)? = nil) {
-        guard let tag, let generation = detail?.requestGeneration, !ratingBusy, !rated else { return }
+        guard let tag, let generation = detail?.requestGeneration, let actionID = detail?.actionID,
+              !ratingBusy, !rated else { return }
         let send = perform ?? { tag, stars in
             TMObjC.catching { tag.rate(UInt(stars)); return NSNull() } != nil
         }
@@ -139,10 +131,10 @@ final class TagSummaryModel {
                 guard detail.tag === tag else { return }
                 if sent {
                     self.ratedTagId = tag.tagId
-                } else {
+                } else if detail.actionID == actionID {
                     detail.error = TMRecovery(
                         message: "Your rating couldn't be sent. Check your connection and try again.",
-                        retry: self.forCurrentTag { $0.rate(stars, perform: perform) })
+                        retry: detail.forCurrentTag { $0.summary.rate(stars, perform: perform) })
                 }
             }
         }
@@ -150,12 +142,13 @@ final class TagSummaryModel {
 
     // MARK: Sheet music
 
-    private var sheetRequest: Int?
-    var sheetMusicBusy: Bool { sheetRequest != nil && sheetRequest == detail?.requestGeneration }
+    private var sheetRequest: UUID?
+    var sheetMusicBusy: Bool { sheetRequest != nil && sheetRequest == detail?.actionID }
 
     /// Downloads the sheet music into the file cache if it is not there, then opens the reader.
     func openSheetMusic(fetch: ((URL) -> Data?)? = nil) {
-        guard let tag, let generation = detail?.requestGeneration, let location = tag.sheetMusicUri, !sheetMusicBusy else { return }
+        guard let tag, let actionID = detail?.actionID, let location = tag.sheetMusicUri,
+              !sheetMusicBusy else { return }
         let fetch = fetch ?? { url in try? DPRemoteLocation.data(withContentsOf: url) }
         let key = location.cacheKey
         let url = location.uri
@@ -163,7 +156,7 @@ final class TagSummaryModel {
         let title = tag.title ?? ""
         let writtenKey = playableKey
         busy.begin()
-        sheetRequest = generation
+        sheetRequest = actionID
         DispatchQueue.global(qos: .userInitiated).async { [weak self, busy] in
             var fileURL: URL?
             let path = DPFileCache.path(forKey: key)
@@ -178,7 +171,7 @@ final class TagSummaryModel {
             let opened = fileURL
             DispatchQueue.main.async { [weak self] in
                 defer { busy.end() }
-                guard let self, let detail = self.detail, detail.requestGeneration == generation else { return }
+                guard let self, let detail = self.detail, detail.actionID == actionID else { return }
                 self.sheetRequest = nil
                 guard detail.tag?.tagId == tagId else { return }
                 if let opened {
@@ -187,7 +180,7 @@ final class TagSummaryModel {
                 } else {
                     detail.error = TMRecovery(
                         message: "Sheet music couldn't be opened. Check your connection and try again.",
-                        retry: self.forCurrentTag { $0.openSheetMusic(fetch: fetch) })
+                        retry: detail.forCurrentTag { $0.summary.openSheetMusic(fetch: fetch) })
                 }
             }
         }

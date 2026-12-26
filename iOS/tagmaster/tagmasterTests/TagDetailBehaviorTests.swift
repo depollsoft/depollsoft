@@ -264,7 +264,7 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         tag.writtenKey = "B?"
         tag.cache()
         _ = mountDetail()
-        XCTAssertTrue(driver().exists(label: "Sheet Music"))
+        spinUntil("the summary offers Sheet Music") { self.driver().exists(label: "Sheet Music") }
         XCTAssertFalse(driver().exists(id: "summary.key"))
     }
 

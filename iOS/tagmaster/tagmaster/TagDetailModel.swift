@@ -136,20 +136,32 @@ final class TagDetailModel {
     /// The screens showing this tag: two for a moment while it is carried between
     /// the phone stack and the book or split, so the old one going does not hide the new one.
     private var screensShowing: Set<AnyHashable> = []
+    private var carryingAcross = false
+    /// Requests to present a sheet or alert belong to one visit to one tag.
+    /// Loading the tag itself can continue while another screen covers it.
+    private(set) var actionID: UUID? = UUID()
 
     func screenAppeared(_ screen: AnyHashable = 0) {
         screensShowing.insert(screen)
+        carryingAcross = false
+        if actionID == nil { actionID = UUID() }
         screenVisible = true
     }
 
     func screenDisappeared(_ screen: AnyHashable = 0) {
         screensShowing.remove(screen)
         screenVisible = !screensShowing.isEmpty
+        if !screenVisible && !carryingAcross {
+            actionID = nil
+            summary.ratingDialogPresented = false
+            error = nil
+        }
     }
 
     /// The router is moving this tag between the phone stack and the book or split (an
     /// iPhone Duo opening or closing): the part playing keeps playing.
     func carryAcross() {
+        carryingAcross = true
         tracks.carriedAcross = true
     }
 
@@ -217,6 +229,9 @@ final class TagDetailModel {
         requestGeneration += 1
         fetchPending = false
         summary.stopKeyNote()
+        actionsPresented = false
+        pickerSource = nil
+        sharePresented = false
         summary.ratingDialogPresented = false
         error = nil
         tag = nil
@@ -228,6 +243,7 @@ final class TagDetailModel {
     func load(refresh: Bool) {
         guard !fetchPending else { return }
         let identifier = tagId
+        if actionID != nil { actionID = UUID() }
         requestGeneration += 1
         let generation = requestGeneration
         fetchPending = true
@@ -346,18 +362,28 @@ final class TagDetailModel {
 
     func pickerPresented(from source: TMPickerSource) -> Bool { pickerSource == source }
 
+    /// A sheet or retry may outlive its tag, even when returning to the same cached object.
+    func forCurrentTag(_ action: @escaping (TagDetailModel) -> Void) -> () -> Void {
+        let id = actionID
+        return { [weak self, weak tag] in
+            guard let self, let id, id == self.actionID, let tag, tag === self.tag else { return }
+            action(self)
+        }
+    }
+
     /// The tag actions sheet, top to bottom.
     var tagActions: [TMSheetAction] {
         [
-            TMSheetAction(title: isFavorite ? "Remove Favorite" : "Add Favorite") { [weak self] in self?.toggleFavorite() },
-            TMSheetAction(title: isTeachable ? "Unmark as Teachable" : "Mark as Teachable") { [weak self] in self?.toggleTeachable() },
+            TMSheetAction(title: isFavorite ? "Remove Favorite" : "Add Favorite",
+                          handler: forCurrentTag { $0.toggleFavorite() }),
+            TMSheetAction(title: isTeachable ? "Unmark as Teachable" : "Mark as Teachable",
+                          handler: forCurrentTag { $0.toggleTeachable() }),
             // The sheet can outlive its button: an iPhone Duo opened under it swaps the
             // phone bar (whose tag button presents from .actions) for the book's, whose
             // Add to list button presents from .toolbar.
-            TMSheetAction(title: "Add to List…") { [weak self] in
-                guard let self else { return }
-                showListPicker(from: expanded ? .toolbar : .actions)
-            },
+            TMSheetAction(title: "Add to List…", handler: forCurrentTag {
+                $0.showListPicker(from: $0.expanded ? .toolbar : .actions)
+            }),
             TMSheetAction(title: "Cancel", style: .cancel) {},
         ]
     }

@@ -41,7 +41,9 @@ public final class TMTagLists: NSObject {
     static let syncedUidDefaultsKey = "depollsoft.tagmaster.syncedUid"
 
     /// The signed-in user's document while a Firestore listener is attached; nil when signed out.
-    static var userDoc: DocumentReference?
+    static var userDoc: DocumentReference? {
+        didSet { connectedUid = userDoc?.documentID }
+    }
 
     // MARK: - Reading
 
@@ -282,13 +284,15 @@ public final class TMTagLists: NSObject {
 
     // MARK: - Cloud sync
 
-    /// Even the built-in list keys survive a change of account. Pending undo actions do not.
+    /// An undo belongs to one session, even when the same account signs back in.
     private(set) static var ownerGeneration = 0
+    private static var connectedUid: String? {
+        didSet { if connectedUid != oldValue { ownerGeneration += 1 } }
+    }
 
     /// Drops every list on this device without touching the cloud. Used when a different
     /// account signs in: the lists here belong to the account that last synced them.
-    static func forgetLocal() {
-        ownerGeneration += 1
+    private static func forgetLocal() {
         UserDefaults.standard.removeObject(forKey: listsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: infoDefaultsKey)
         NotificationCenter.default.post(name: .userDataChanged, object: nil)
@@ -300,6 +304,7 @@ public final class TMTagLists: NSObject {
     /// the same account signing back in finds them untouched. Returns whether lists were dropped.
     @discardableResult
     static func prepareLocalLists(forUid uid: String) -> Bool {
+        connectedUid = uid
         let synced = UserDefaults.standard.string(forKey: syncedUidDefaultsKey)
         UserDefaults.standard.set(uid, forKey: syncedUidDefaultsKey)
         guard let synced, synced != uid else { return false }
