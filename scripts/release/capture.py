@@ -364,11 +364,15 @@ def main():
             icon.parent.mkdir(parents=True, exist_ok=True)
             icons.store('production').save(icon, optimize=True)
         dest.mkdir(parents=True, exist_ok=True)
-        (ios(args.app, dest) if args.platform == 'ios' else android(args.app, dest, args.serial))
-        # Android UiAutomation may encode RGBA; stores receive opaque RGB PNGs.
-        for path in dest.rglob('*.png'):
-            with Image.open(path) as image:
-                image.convert('RGB').save(path)
+        if args.platform == 'ios':
+            # Attachment export already writes opaque RGB PNGs.
+            ios(args.app, dest)
+        else:
+            android(args.app, dest, args.serial)
+            # Android UiAutomation may encode RGBA; stores receive opaque RGB PNGs.
+            for path in dest.rglob('*.png'):
+                with Image.open(path) as image:
+                    image.convert('RGB').save(path)
     if (git('rev-parse', 'HEAD'), fingerprint()) != (source_sha, source_fingerprint):
         raise ValueError('Source changed during capture; rerun from a stable checkout')
     files = validate(args.app, args.platform, dest)
