@@ -74,6 +74,16 @@ def validate_products(selection, products=Path('DerivedData/Build/Products')):
         if not coverage:
             raise ValueError(f'{path}: missing coverage metadata; build for a concrete destination with coverage enabled')
 
+        # A second build-for-testing can refresh the host app while leaving
+        # the first .xctestrun and its coverage metadata intact.
+        for target in data.values():
+            if not isinstance(target, dict) or 'TestBundlePath' not in target:
+                continue
+            bundle = target['TestBundlePath'].replace('__TESTHOST__', target.get('TestHostPath', ''))
+            bundle = Path(bundle.replace('__TESTROOT__', str(products)))
+            if not bundle.is_dir():
+                raise ValueError(f'{path}: missing test bundle {bundle}')
+
 
 def command(suite, destination, products=Path('DerivedData/Build/Products')):
     scheme, only, skip = SUITES[suite]
