@@ -40,6 +40,12 @@ defaults:
   run:
     working-directory: Android
 
+env:
+  ANDROID_CHECKOUT_PATHS: |
+    Android
+    scripts/ci
+    shared
+
 jobs:
   # Which apps this change touches (scripts/ci/changed_apps.py). A file under
   # an app's own module selects that app; anything else under Android/ is
@@ -101,6 +107,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout: ${{ env.ANDROID_CHECKOUT_PATHS }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
@@ -312,6 +319,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # Codecov reads tracked source files across platforms. An empty
+          # sparse-checkout input keeps the full tree for coverage runs.
+          sparse-checkout: >-
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'push')
+            && env.ANDROID_CHECKOUT_PATHS || '' }}
 
       - name: Download test results
         if: needs.changes.result == 'success'
