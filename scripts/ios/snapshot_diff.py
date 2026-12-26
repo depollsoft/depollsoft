@@ -48,6 +48,8 @@ def compare(reference: Path, candidate: Path, out: Path | None):
     # Per-pixel max channel difference.
     r, g, bl = diff.split()
     peak = ImageChops.lighter(ImageChops.lighter(r, g), bl)
+    # Free the full-screen intermediates before allocating the output and mask.
+    del b, diff, r, g, bl
     histogram = peak.histogram()
     changed = sum(histogram[1:])
     visible = sum(histogram[16:])
@@ -55,7 +57,7 @@ def compare(reference: Path, candidate: Path, out: Path | None):
     if out is not None:
         mask = peak.point(lambda v: 255 if v else 0)
         base = Image.blend(Image.new("RGB", a.size, "white"), a, 0.25)
-        base.paste(Image.new("RGB", a.size, (255, 0, 0)), mask=mask)
+        base.paste((255, 0, 0), mask=mask)
         base.save(out / f"{reference.stem}.diff.png")
     return {"changed": changed, "visible": visible, "total": a.size[0] * a.size[1], "largest": largest, "bbox": bbox}
 
