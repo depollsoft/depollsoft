@@ -282,9 +282,13 @@ public final class TMTagLists: NSObject {
 
     // MARK: - Cloud sync
 
+    /// Even the built-in list keys survive a change of account. Pending undo actions do not.
+    private(set) static var ownerGeneration = 0
+
     /// Drops every list on this device without touching the cloud. Used when a different
     /// account signs in: the lists here belong to the account that last synced them.
     static func forgetLocal() {
+        ownerGeneration += 1
         UserDefaults.standard.removeObject(forKey: listsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: infoDefaultsKey)
         NotificationCenter.default.post(name: .userDataChanged, object: nil)

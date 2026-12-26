@@ -394,18 +394,22 @@ NSString *const API_URI_STRING = @"https://www.barbershoptags.com/api.php?client
 }
 
 - (DPNote *)keyNote {
-    if (!self.writtenKey) {
-        return nil;
-    }
-    NSString *noteName = [self.writtenKey.uppercaseString stringByReplacingOccurrencesOfString:@"MAJOR" withString:@""];
-    noteName = [noteName stringByReplacingOccurrencesOfString:@"MINOR" withString:@""];
-    noteName = [noteName stringByReplacingOccurrencesOfString:@":" withString:@""];
-    noteName = [noteName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    DPAccidental *accidental = [DPAccidental enumWithInt:Natural];
-    if (noteName.length > 1) {
-        accidental = [DPAccidental enumWithInt:[noteName characterAtIndex:1] == '#' ? Sharp : Flat];
-    }
-    return [DPNote findNoteWithName:[noteName substringToIndex:1] accidental:accidental octave:4];
+    NSString *key = [self.writtenKey.uppercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!key.length) return nil;
+    static NSRegularExpression *pattern;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        pattern = [NSRegularExpression regularExpressionWithPattern:@"^([A-G])(?:\\s*([B#♭♯]))?(?:\\s*(?::\\s*)?(?:MAJOR|MINOR))?\\s*:?$"
+                                                           options:0 error:nil];
+    });
+    NSTextCheckingResult *match = [pattern firstMatchInString:key options:0 range:NSMakeRange(0, key.length)];
+    if (!match) return nil;
+    NSString *name = [key substringWithRange:[match rangeAtIndex:1]];
+    NSRange accidentalRange = [match rangeAtIndex:2];
+    NSString *symbol = accidentalRange.location == NSNotFound ? nil : [key substringWithRange:accidentalRange];
+    BOOL sharp = [symbol isEqualToString:@"#"] || [symbol isEqualToString:@"♯"];
+    DPAccidental *accidental = [DPAccidental enumWithInt:symbol.length == 0 ? Natural : (sharp ? Sharp : Flat)];
+    return [DPNote findNoteWithName:name accidental:accidental octave:4];
 }
 
 - (void)rate:(NSUInteger)r {
@@ -413,7 +417,11 @@ NSString *const API_URI_STRING = @"https://www.barbershoptags.com/api.php?client
     NSURL *ratingURL = [NSURL URLWithString:[NSString stringWithFormat:ratingPattern, self.tagId, r]];
     NSError *error = nil;
     NSData *response = [DPRemoteLocation dataWithContentsOfURL:ratingURL error:&error];
-    if (!response || error) {
+    // The catalog also reports rejected ratings in the body of a successful HTTP response.
+    NSString *body = response ? [[NSString alloc] initWithData:response encoding:NSUTF8StringEncoding] : nil;
+    NSString *line = [body componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+    NSString *status = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (error || ![status.lowercaseString isEqualToString:@"ok"]) {
         [NSException raise:@"RatingUnavailable" format:@"Unable to submit rating"];
     }
 }

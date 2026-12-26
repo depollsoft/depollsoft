@@ -215,6 +215,24 @@
     XCTAssertEqualObjects(result.title, @"Updated Title From Network");
 }
 
+- (void)testRatingRequiresAnOKReply {
+    __block NSString *body = @"Rejected";
+    SEL read = @selector(dataWithContentsOfURL:error:);
+    IMP original = [self replaceClassMethod:read onClass:DPRemoteLocation.class
+                                  withBlock:^NSData *(Class cls, NSURL *url, NSError **error) {
+        return [body dataUsingEncoding:NSUTF8StringEncoding];
+    }];
+    @try {
+        XCTAssertThrowsSpecificNamed([self.sampleTag rate:4], NSException, @"RatingUnavailable");
+        body = @"";
+        XCTAssertThrowsSpecificNamed([self.sampleTag rate:4], NSException, @"RatingUnavailable");
+        body = @"  oK \r\n";
+        XCTAssertNoThrow([self.sampleTag rate:4]);
+    } @finally {
+        [self restoreClassMethod:read onClass:DPRemoteLocation.class originalIMP:original];
+    }
+}
+
 #pragma mark - Query URL Building Tests
 
 - (void)testQueryBuildsCorrectURLWithBasicParams {

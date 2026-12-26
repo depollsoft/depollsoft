@@ -178,6 +178,9 @@
                 video.posted = [dayNameDateFormatter dateFromString:data];
             }
         }
+    } else if ([result.lastObject isKindOfClass:DPRemoteLocation.class]) {
+        // A typed location without text still pushed a placeholder in didStartElement.
+        [result removeLastObject];
     } else if ([elementName isEqualToString:@"video"]) {
         DPVideo *video = result.lastObject;
         [result removeLastObject];

@@ -36,6 +36,7 @@ final class TagSummaryModel {
     private var soundingNote: DPNote?
 
     var keyNote: DPNote? { tag?.keyNote() }
+    var playableKey: String? { keyNote == nil ? nil : tag?.writtenKey }
 
     func syncKeyNote() {
         let playing = (soundingNote ?? keyNote)?.isPlaying ?? false
@@ -89,7 +90,8 @@ final class TagSummaryModel {
     // MARK: Rating
 
     var ratingDialogPresented = false
-    private(set) var ratingBusy = false
+    private var ratingRequest: Int?
+    var ratingBusy: Bool { ratingRequest != nil && ratingRequest == detail?.requestGeneration }
     private var ratedTagId: Int32?
 
     var rated: Bool { ratedTagId != nil && ratedTagId == tag?.tagId }
@@ -97,10 +99,21 @@ final class TagSummaryModel {
     /// A freshly loaded tag (a refresh included) offers Rate again, as UIKit's did.
     func tagDidLoad() { ratedTagId = nil }
 
+    /// An alert or action sheet may outlive the tag it belongs to, even if the
+    /// user has since stepped back to the same cached tag.
+    private func forCurrentTag(_ action: @escaping (TagSummaryModel) -> Void) -> () -> Void {
+        let generation = detail?.requestGeneration
+        return { [weak self, weak tag] in
+            guard let self, let tag, self.tag === tag, self.detail?.requestGeneration == generation else { return }
+            action(self)
+        }
+    }
+
     /// The rating sheet, top to bottom.
     var ratingActions: [TMSheetAction] {
         [5, 4, 3, 2, 1].map { stars in
-            TMSheetAction(title: stars == 1 ? "1 star" : "\(stars) stars") { [weak self] in self?.rate(stars) }
+            TMSheetAction(title: stars == 1 ? "1 star" : "\(stars) stars",
+                          handler: forCurrentTag { $0.rate(stars) })
         } + [TMSheetAction(title: "Cancel", style: .cancel) {}]
     }
 
@@ -111,26 +124,25 @@ final class TagSummaryModel {
 
     /// Sends a rating. Completion (and any retry) happen on the main queue.
     func rate(_ stars: Int, perform: ((DPTag, Int) -> Bool)? = nil) {
-        guard let tag, !ratingBusy else { return }
+        guard let tag, let generation = detail?.requestGeneration, !ratingBusy, !rated else { return }
         let send = perform ?? { tag, stars in
             TMObjC.catching { tag.rate(UInt(stars)); return NSNull() } != nil
         }
         busy.begin()
-        ratingBusy = true
-        DispatchQueue.global(qos: .userInitiated).async {
+        ratingRequest = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, busy] in
             let sent = send(tag, stars)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { [weak self] in
-                    guard let self else { return }
-                    self.busy.end()
-                    self.ratingBusy = false
-                    if sent {
-                        self.ratedTagId = tag.tagId
-                    } else {
-                        self.detail?.error = TMRecovery(
-                            message: "Your rating couldn't be sent. Check your connection and try again.",
-                            retry: { [weak self] in self?.rate(stars, perform: perform) })
-                    }
+            DispatchQueue.main.async { [weak self] in
+                defer { busy.end() }
+                guard let self, let detail = self.detail, detail.requestGeneration == generation else { return }
+                self.ratingRequest = nil
+                guard detail.tag === tag else { return }
+                if sent {
+                    self.ratedTagId = tag.tagId
+                } else {
+                    detail.error = TMRecovery(
+                        message: "Your rating couldn't be sent. Check your connection and try again.",
+                        retry: self.forCurrentTag { $0.rate(stars, perform: perform) })
                 }
             }
         }
@@ -138,42 +150,44 @@ final class TagSummaryModel {
 
     // MARK: Sheet music
 
-    private(set) var sheetMusicBusy = false
+    private var sheetRequest: Int?
+    var sheetMusicBusy: Bool { sheetRequest != nil && sheetRequest == detail?.requestGeneration }
 
     /// Downloads the sheet music into the file cache if it is not there, then opens the reader.
     func openSheetMusic(fetch: ((URL) -> Data?)? = nil) {
-        guard let tag, let location = tag.sheetMusicUri, !sheetMusicBusy else { return }
+        guard let tag, let generation = detail?.requestGeneration, let location = tag.sheetMusicUri, !sheetMusicBusy else { return }
         let fetch = fetch ?? { url in try? DPRemoteLocation.data(withContentsOf: url) }
         let key = location.cacheKey
+        let url = location.uri
+        let tagId = tag.tagId
         let title = tag.title ?? ""
-        let writtenKey = tag.keyNote() != nil ? tag.writtenKey : nil
+        let writtenKey = playableKey
         busy.begin()
-        sheetMusicBusy = true
-        DispatchQueue.global(qos: .userInitiated).async {
+        sheetRequest = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, busy] in
             var fileURL: URL?
             let path = DPFileCache.path(forKey: key)
             if let path, FileManager.default.fileExists(atPath: path) {
                 fileURL = URL(fileURLWithPath: path)
-            } else if let url = location.uri, let data = fetch(url), !data.isEmpty {
+            } else if let url, let data = fetch(url), !data.isEmpty {
                 DPFileCache.write(data, forKey: key)
                 if let path = DPFileCache.path(forKey: key), FileManager.default.fileExists(atPath: path) {
                     fileURL = URL(fileURLWithPath: path)
                 }
             }
             let opened = fileURL
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { [weak self] in
-                    guard let self else { return }
-                    self.busy.end()
-                    self.sheetMusicBusy = false
-                    if let opened {
-                        self.detail?.navigator.showSheetMusic(
-                            TMSheetMusicDocument(fileURL: opened, title: title, writtenKey: writtenKey))
-                    } else {
-                        self.detail?.error = TMRecovery(
-                            message: "Sheet music couldn't be opened. Check your connection and try again.",
-                            retry: { [weak self] in self?.openSheetMusic(fetch: fetch) })
-                    }
+            DispatchQueue.main.async { [weak self] in
+                defer { busy.end() }
+                guard let self, let detail = self.detail, detail.requestGeneration == generation else { return }
+                self.sheetRequest = nil
+                guard detail.tag?.tagId == tagId else { return }
+                if let opened {
+                    detail.navigator.showSheetMusic(
+                        TMSheetMusicDocument(fileURL: opened, title: title, writtenKey: writtenKey))
+                } else {
+                    detail.error = TMRecovery(
+                        message: "Sheet music couldn't be opened. Check your connection and try again.",
+                        retry: self.forCurrentTag { $0.openSheetMusic(fetch: fetch) })
                 }
             }
         }
@@ -196,28 +210,33 @@ final class TagSummaryModel {
         detail?.showListPicker(from: .chip)
     }
 
-    /// Takes the tag off `key`, undoably: undo restores the list exactly as it was.
     func remove(from key: String) {
-        guard let tagId = tag?.tagId, tagId > 0 else { return }
-        let before = TMTagLists.ids(for: key)
-        guard before.contains(Int(tagId)) else { return }
-        let name = TMTagLists.name(for: key)
-        TMTagLists.remove(Int(tagId), from: key)
-        if let manager = detail?.undoManager {
-            TagSummaryModel.registerRemoval(from: key, restoring: before, named: name, with: manager)
-        }
-        UIAccessibility.post(notification: .announcement, argument: "Removed from \(name)")
+        guard let tagId = tag?.tagId, tagId > 0, let manager = detail?.undoManager else { return }
+        Self.remove(Int(tagId), from: key, with: manager)
     }
 
-    /// The manager is its own undo target: nothing here needs the page, which may be
-    /// gone by the time the user shakes.
-    private static func registerRemoval(from key: String, restoring previous: [Int], named name: String,
-                                        with manager: UndoManager) {
+    /// Restore just this tag in the latest list. Legacy lists can contain it more than once.
+    private static func remove(_ id: Int, from key: String, with manager: UndoManager) {
+        let ids = TMTagLists.ids(for: key)
+        let positions = ids.indices.filter { ids[$0] == id }
+        guard !positions.isEmpty else { return }
+        let owner = TMTagLists.ownerGeneration
+        let name = TMTagLists.name(for: key)
+        TMTagLists.remove(id, from: key)
+        UIAccessibility.post(notification: .announcement, argument: "Removed from \(name)")
+
         manager.setActionName("Remove from \(name)")
         manager.registerUndo(withTarget: manager) { target in
-            TMTagLists.setIds(previous, for: key)
-            UIAccessibility.post(notification: .announcement, argument: "Added to \(name)")
-            registerRemoval(from: key, restoring: previous, named: name, with: target)
+            guard owner == TMTagLists.ownerGeneration, TMTagLists.allKeys().contains(key) else { return }
+            var latest = TMTagLists.ids(for: key)
+            guard !latest.contains(id) else { return }
+            for index in positions { latest.insert(id, at: min(index, latest.count)) }
+            TMTagLists.setIds(latest, for: key)
+            UIAccessibility.post(notification: .announcement, argument: "Added to \(TMTagLists.name(for: key))")
+            target.registerUndo(withTarget: target) { redo in
+                guard owner == TMTagLists.ownerGeneration else { return }
+                remove(id, from: key, with: redo)
+            }
         }
     }
 

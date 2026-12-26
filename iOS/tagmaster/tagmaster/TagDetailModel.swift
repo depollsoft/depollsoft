@@ -217,6 +217,8 @@ final class TagDetailModel {
         requestGeneration += 1
         fetchPending = false
         summary.stopKeyNote()
+        summary.ratingDialogPresented = false
+        error = nil
         tag = nil
         tracks.stopPlayback()
         tagId = id
