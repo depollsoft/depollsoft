@@ -36,7 +36,7 @@ class IOSCaptureTests(unittest.TestCase):
                 color = 'white' if dest.name.endswith('light') else 'black'
                 for scene in capture.APPS[app]['scenes']:
                     name = f'store-{scene}'
-                    Image.new('RGB', (2, 2), color).save(dest / (name + '.png'))
+                    Image.new('RGBA', (2, 2), color).save(dest / (name + '.png'))
                     attachments.append({'suggestedHumanReadableName': name + '_1.png',
                                         'exportedFileName': name + '.png'})
                 (dest / 'manifest.json').write_text(json.dumps([{'attachments': attachments}]))
@@ -74,6 +74,7 @@ class IOSCaptureTests(unittest.TestCase):
                             relative = capture.screenshot_path(app, 'ios', family, f'{scene}-{theme}')
                             expected.add(relative)
                             with Image.open(dest / relative) as image:
+                                self.assertEqual(image.mode, 'RGB')
                                 self.assertEqual(image.getpixel((0, 0)), color)
                 self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*.png')}, expected)
             return calls, json.loads((dest / 'capture-timings.json').read_text())
