@@ -20,7 +20,23 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 
+def identical_files(reference: Path, candidate: Path) -> bool:
+    if reference.stat().st_size != candidate.stat().st_size:
+        return False
+    with reference.open("rb") as a, candidate.open("rb") as b:
+        while chunk := a.read(65536):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
+
+
 def compare(reference: Path, candidate: Path, out: Path | None):
+    if identical_files(reference, candidate):
+        # Decode once so a pair of truncated captures still fails validation.
+        with Image.open(reference) as image:
+            image.load()
+            return {"changed": 0, "total": image.width * image.height}
+
     a = Image.open(reference).convert("RGB")
     b = Image.open(candidate).convert("RGB")
     if a.size != b.size:
@@ -32,6 +48,8 @@ def compare(reference: Path, candidate: Path, out: Path | None):
     # Per-pixel max channel difference.
     r, g, bl = diff.split()
     peak = ImageChops.lighter(ImageChops.lighter(r, g), bl)
+    # Free the full-screen intermediates before allocating the output and mask.
+    del b, diff, r, g, bl
     histogram = peak.histogram()
     changed = sum(histogram[1:])
     visible = sum(histogram[16:])
@@ -39,7 +57,7 @@ def compare(reference: Path, candidate: Path, out: Path | None):
     if out is not None:
         mask = peak.point(lambda v: 255 if v else 0)
         base = Image.blend(Image.new("RGB", a.size, "white"), a, 0.25)
-        base.paste(Image.new("RGB", a.size, (255, 0, 0)), mask=mask)
+        base.paste((255, 0, 0), mask=mask)
         base.save(out / f"{reference.stem}.diff.png")
     return {"changed": changed, "visible": visible, "total": a.size[0] * a.size[1], "largest": largest, "bbox": bbox}
 
