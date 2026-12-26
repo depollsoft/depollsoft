@@ -202,32 +202,46 @@ jobs:
           fi
 
       - name: Build app test targets
+        # A UI build can replace the host app and remove its embedded unit
+        # tests. Build the optional UI runner first and the hosted tests last.
+        # The *UITests schemes also supply StoreScreenshotTests for release capture.
+        if: inputs.extended-ui
         env:
-          EXTENDED_UI: ${{ inputs.extended-ui }}
           SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
         run: |
           set -euo pipefail
-          # The UI build can replace the host app and remove its embedded
-          # unit tests. Build the hosted suite last so both manifests work.
-          schemes=("$IOS_APP")
-          if [ "$EXTENDED_UI" = true ]; then schemes=("${IOS_APP}UITests" "$IOS_APP"); fi
+          # Keep -jobs 2: live xcode-27 runs showed unbounded parallelism thrashes
+          # the 14 GiB VM when compiling Firebase/gRPC C++ alongside Swift.
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
+            -derivedDataPath DerivedData -workspace iOS.xcworkspace \
+            -clonedSourcePackagesDirPath SourcePackages \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            -scheme "${IOS_APP}UITests" \
+            -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
+          du -sh "$PWD/.xcode-cas" 2>/dev/null || true
 
-          # Keep -jobs 2 to avoid swapping during Firebase/gRPC builds.
-          for scheme in "${schemes[@]}"; do
-            echo "::group::Build $scheme"
-            xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
-              -derivedDataPath DerivedData -workspace iOS.xcworkspace \
-              -clonedSourcePackagesDirPath SourcePackages \
-              -disableAutomaticPackageResolution -skipPackagePluginValidation \
-              -scheme "$scheme" \
-              -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
-              CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
-              COMPILER_INDEX_STORE_ENABLE=NO \
-              COMPILATION_CACHE_ENABLE_CACHING=YES \
-              COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
-              COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
-            echo "::endgroup::"
-          done
+      # Pitch Perfect also builds pitchperfectlibTests in its main scheme.
+      - name: Build unit test targets
+        env:
+          SIMULATOR_DESTINATION: ${{ steps.build_simulator.outputs.destination }}
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -quiet -enableCodeCoverage YES -jobs 2 \
+            -derivedDataPath DerivedData -workspace iOS.xcworkspace \
+            -clonedSourcePackagesDirPath SourcePackages \
+            -disableAutomaticPackageResolution -skipPackagePluginValidation \
+            -scheme "$IOS_APP" \
+            -destination "$SIMULATOR_DESTINATION" ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO SDKROOT=iphonesimulator \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$PWD/.xcode-cas" \
+            COMPILATION_CACHE_KEEP_CAS_DIRECTORY=YES
           du -sh "$PWD/.xcode-cas" 2>/dev/null || true
 
       - name: Select independent test suites
