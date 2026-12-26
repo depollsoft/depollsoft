@@ -4,22 +4,21 @@ import XCTest
 @testable import pitchperfect
 
 final class DPSettingsModelTests: XCTestCase {
-    private var originalWakeLock: Bool = false
-    private var originalToggleNotes: Bool = false
+    private var originalWakeLock: Any?
+    private var originalToggleNotes: Any?
 
     override func setUp() {
         super.setUp()
-        let model = DPSettingsModel.sharedInstance
-        originalWakeLock = model.wakeLock
-        originalToggleNotes = model.toggleNotes
+        let defaults = UserDefaults.standard
+        originalWakeLock = defaults.object(forKey: wakeLockKey)
+        originalToggleNotes = defaults.object(forKey: toggleNoteKey)
     }
 
     override func tearDown() {
-        let model = DPSettingsModel.sharedInstance
-        model.wakeLock = originalWakeLock
-        model.toggleNotes = originalToggleNotes
-        // Detach from Firestore to clean state
-        model.detachFromFirestore()
+        DPSettingsModel.sharedInstance.detachFromFirestore()
+        let defaults = UserDefaults.standard
+        defaults.set(originalWakeLock, forKey: wakeLockKey)
+        defaults.set(originalToggleNotes, forKey: toggleNoteKey)
         super.tearDown()
     }
 
@@ -46,12 +45,8 @@ final class DPSettingsModelTests: XCTestCase {
     }
     
     func testWakeLockDefaultsToFalse() {
-        // Clear the stored value
         UserDefaults.standard.removeObject(forKey: "depollsoft.pitchperfect.WakeLock")
-        
-        // Get value - should default to false
-        let value = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.WakeLock")
-        XCTAssertFalse(value)
+        XCTAssertFalse(DPSettingsModel.sharedInstance.wakeLock)
     }
     
     func testWakeLockToggleMultipleTimes() {
@@ -103,12 +98,8 @@ final class DPSettingsModelTests: XCTestCase {
     }
     
     func testToggleNotesDefaultsToFalse() {
-        // Clear the stored value
         UserDefaults.standard.removeObject(forKey: "depollsoft.pitchperfect.ToggleNote")
-        
-        // Get value - should default to false
-        let value = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.ToggleNote")
-        XCTAssertFalse(value)
+        XCTAssertFalse(DPSettingsModel.sharedInstance.toggleNotes)
     }
     
     func testToggleNotesToggleMultipleTimes() {
@@ -198,24 +189,11 @@ final class DPSettingsModelTests: XCTestCase {
 
     // MARK: - Detach From Firestore Tests
     
-    func testDetachFromFirestoreIsIdempotent() {
-        let model = DPSettingsModel.sharedInstance
-        
-        // Should not crash when called multiple times
-        model.detachFromFirestore()
-        model.detachFromFirestore()
-        model.detachFromFirestore()
-        
-        XCTAssertTrue(true, "Multiple detach calls completed without crashing")
-    }
-    
     func testDetachFromFirestoreBeforeAttach() {
-        let model = DPSettingsModel.sharedInstance
-        
-        // Should not crash when detaching before ever attaching
+        let model = DPSettingsModel()
+        model.wakeLock = true
         model.detachFromFirestore()
-        
-        XCTAssertTrue(true, "Detach before attach completed without crashing")
+        XCTAssertTrue(model.wakeLock)
     }
     
     // MARK: - Shared Instance Tests

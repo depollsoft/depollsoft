@@ -247,11 +247,10 @@ public class XmlDocumentParsingTest {
     }
 
     @Test
-    public void parseInputStream_emptyStream_returnsNull() {
+    public void parseInputStream_emptyStream_hasNoRoots() {
         InputStream input = new ByteArrayInputStream(new byte[0]);
         XmlDocument doc = XmlDocument.parse(input);
-        // Parser behavior on empty input - may return null or throw
-        // This test documents the actual behavior
+        assertTrue(doc == null || doc.getElements().isEmpty());
     }
 
     // =====================================================================

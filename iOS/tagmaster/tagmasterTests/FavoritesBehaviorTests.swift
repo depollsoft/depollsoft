@@ -331,10 +331,7 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
 
     func testTappingAFavoriteOpensThatTag() {
         home(favorites: [669, 1478])
-        let row = driver.elements(labelPrefix: "Tag 669").first
-        XCTAssertNotNil(row)
-        XCTAssertTrue(row?.accessibilityActivate() ?? false)
-        ScreenCatalog.flush(window)
+        activateTagRow(669)
         XCTAssertEqual(navigator.shownTags, [669])
     }
 

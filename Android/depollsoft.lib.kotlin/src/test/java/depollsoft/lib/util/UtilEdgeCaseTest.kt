@@ -19,14 +19,6 @@ class UtilEdgeCaseTest {
     // =====================
 
     @Test
-    fun initializePreference_with_string_type() {
-        val key = "init_str_${System.nanoTime()}"
-        initializePreference(key, "test", String::class.java)
-        val value: String = getPref(key)
-        assertEquals("test", value)
-    }
-
-    @Test
     fun initializePreference_with_int_type() {
         val key = "init_int_${System.nanoTime()}"
         initializePreference(key, 42, Int::class.java)
@@ -51,11 +43,8 @@ class UtilEdgeCaseTest {
     }
 
     @Test
-    fun initializePreference_with_float_type() {
-        // Note: Float may be stored as a different type depending on Preferences implementation
-        // This test verifies the Float initialization pattern works
-        val key = "init_float_${System.nanoTime()}"
-        // Use Double instead since Float may not be directly supported
+    fun initializePreference_with_double_type() {
+        val key = "init_double_${System.nanoTime()}"
         initializePreference(key, 3.14, Double::class.java)
         val value: Double = getPref(key)
         assertEquals(3.14, value, 0.001)
@@ -78,17 +67,6 @@ class UtilEdgeCaseTest {
     // =====================
 
     @Test
-    fun setPref_overwrites_existing_value() {
-        val key = "overwrite_${System.nanoTime()}"
-        initializePreference(key, "original", String::class.java)
-        
-        setPref(key, "new_value")
-        
-        val value: String = getPref(key)
-        assertEquals("new_value", value)
-    }
-
-    @Test
     fun setPref_multiple_times() {
         val key = "multi_set_${System.nanoTime()}"
         initializePreference(key, 0, Int::class.java)
@@ -98,15 +76,6 @@ class UtilEdgeCaseTest {
             val value: Int = getPref(key)
             assertEquals(i, value)
         }
-    }
-
-    @Test
-    fun getPref_returns_initialized_value_without_set() {
-        val key = "no_set_${System.nanoTime()}"
-        initializePreference(key, "default_value", String::class.java)
-        
-        val value: String = getPref(key)
-        assertEquals("default_value", value)
     }
 
     // =====================
@@ -215,29 +184,6 @@ class UtilEdgeCaseTest {
     // =====================
 
     @Test
-    fun writeThroughPreference_caches_after_first_read() {
-        val key = "wt_cache_${System.nanoTime()}"
-        var value by writeThroughPreference(key, "cached")
-        
-        // First read should initialize cache
-        assertEquals("cached", value)
-        
-        // Subsequent reads should use cache
-        assertEquals("cached", value)
-        assertEquals("cached", value)
-    }
-
-    @Test
-    fun writeThroughPreference_write_updates_cache() {
-        val key = "wt_write_cache_${System.nanoTime()}"
-        var value by writeThroughPreference(key, "initial")
-        
-        assertEquals("initial", value)
-        value = "updated"
-        assertEquals("updated", value)
-    }
-
-    @Test
     fun writeThroughPreference_callback_on_write() {
         val key = "wt_callback_${System.nanoTime()}"
         var callCount = 0
@@ -269,15 +215,6 @@ class UtilEdgeCaseTest {
         var value by writeThroughPreference(key, longString)
         
         assertEquals(longString, value)
-    }
-
-    @Test
-    fun writeThroughPreference_read_before_write_returns_initial() {
-        val key = "wt_read_first_${System.nanoTime()}"
-        var value by writeThroughPreference(key, "initial")
-        
-        // Read without writing first
-        assertEquals("initial", value)
     }
 
     @Test

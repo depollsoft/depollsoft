@@ -76,7 +76,6 @@
 		63DC36CF151E9000007C46DB /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63DC36A1151E9000007C46DB /* UIKit.framework */; };
 		63DC36D0151E9000007C46DB /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63DC36A3151E9000007C46DB /* Foundation.framework */; };
 		63DC36D8151E9000007C46DB /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 63DC36D6151E9000007C46DB /* InfoPlist.strings */; };
-		63DC36DB151E9000007C46DB /* pitchperfectTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 63DC36DA151E9000007C46DB /* pitchperfectTests.m */; };
 		63E363921602FEF700EA031C /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63E363911602FEF700EA031C /* StoreKit.framework */; };
 		63E363941602FF0100EA031C /* libsqlite3.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = 63E363931602FF0100EA031C /* libsqlite3.dylib */; };
 		76053E32EE9E49339749B7E5 /* DPTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C584F19CA54391BAD09BEC /* DPTheme.swift */; };
@@ -334,8 +333,6 @@
 		63DC36CC151E9000007C46DB /* pitchperfectTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = pitchperfectTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		63DC36D5151E9000007C46DB /* pitchperfectTests-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "pitchperfectTests-Info.plist"; sourceTree = "<group>"; };
 		63DC36D7151E9000007C46DB /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
-		63DC36D9151E9000007C46DB /* pitchperfectTests.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = pitchperfectTests.h; sourceTree = "<group>"; };
-		63DC36DA151E9000007C46DB /* pitchperfectTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = pitchperfectTests.m; sourceTree = "<group>"; };
 		63DC3719151E9079007C46DB /* pitchperfectlib.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = pitchperfectlib.xcodeproj; path = pitchperfectlib/pitchperfectlib.xcodeproj; sourceTree = "<group>"; };
 		63E363911602FEF700EA031C /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
 		63E363931602FF0100EA031C /* libsqlite3.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libsqlite3.dylib; path = usr/lib/libsqlite3.dylib; sourceTree = SDKROOT; };
@@ -673,8 +670,6 @@
 		63DC36D3151E9000007C46DB /* pitchperfectTests */ = {
 			isa = PBXGroup;
 			children = (
-				63DC36D9151E9000007C46DB /* pitchperfectTests.h */,
-				63DC36DA151E9000007C46DB /* pitchperfectTests.m */,
 				C0DEFACE00000000000000A2 /* DPSettingsModelTests.swift */,
 				C0DEFACE00000000000000A3 /* DPSongsModelTests.swift */,
 				C0DEFACE00000000000000A4 /* DPPitchPipeModelTests.swift */,
@@ -1050,7 +1045,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				63DC36DB151E9000007C46DB /* pitchperfectTests.m in Sources */,
 				C0DEFACE00000000000000B2 /* DPSettingsModelTests.swift in Sources */,
 				C0DEFACE00000000000000B3 /* DPSongsModelTests.swift in Sources */,
 				C0DEFACE00000000000000B4 /* DPPitchPipeModelTests.swift in Sources */,

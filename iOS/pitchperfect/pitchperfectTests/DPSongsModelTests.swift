@@ -1,31 +1,6 @@
 import XCTest
 @testable import pitchperfect
 
-// MARK: - Mock Classes for Firestore Testing
-
-/// Mock ListenerRegistration to track listener removal calls
-class MockListenerRegistration {
-    var removed = false
-    func remove() {
-        removed = true
-    }
-}
-
-/// Mock DocumentSnapshot for testing Firestore snapshot handling
-class MockDocumentSnapshot {
-    let documentID: String
-    var data: [String: Any]
-    
-    init(documentID: String, data: [String: Any] = [:]) {
-        self.documentID = documentID
-        self.data = data
-    }
-    
-    func get(_ key: String) -> Any? {
-        return data[key]
-    }
-}
-
 // MARK: - DPSongsModelTests
 
 final class DPSongsModelTests: XCTestCase {
@@ -384,37 +359,16 @@ final class DPSongsModelTests: XCTestCase {
         XCTAssertNotNil(storedLists?["list2"])
     }
     
-    // MARK: - Legacy Migration Tests
-    
-    func testLegacySongsMigration() {
-        // Note: Legacy migration requires specific serialization format
-        // This test verifies the default song list is created even without legacy data
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: DPSongsModel.legacySongsKey)
-        defaults.removeObject(forKey: DPSongsModel.songListsKey)
-        
-        // Create new model - should create default list
-        let model = DPSongsModel()
-        
-        // Songs should now be in default list
-        XCTAssertNotNil(model.defaultSongList)
-        XCTAssertEqual(model.defaultSongList.name, "Default")
-    }
-    
     // MARK: - Detach From Firestore Tests
     
-    func testDetachFromFirestoreClearsUserDoc() {
+    func testRepeatedDetachPreservesLocalLists() {
         let model = DPSongsModel.sharedInstance
-        
-        // First detach to ensure clean state
+        let list = model.defaultSongList
+
         model.detachFromFirestore()
-        
-        // After detach, internal state should be cleared
-        // We can verify by checking no crashes occur when detaching again
         model.detachFromFirestore()
-        
-        // Multiple detaches should be safe
-        XCTAssertTrue(true, "Detach completed without crashing")
+
+        XCTAssertTrue(model.defaultSongList === list)
     }
     
     // MARK: - DPSongList ID Tests
@@ -422,13 +376,6 @@ final class DPSongsModelTests: XCTestCase {
     func testSongListHasCorrectID() {
         let list = DPSongList(id: "testID123")
         XCTAssertEqual(list.id, "testID123")
-    }
-    
-    func testSongListIDIsImmutable() {
-        let list = DPSongList(id: "immutableID")
-        // ID property is let, so we just verify it stays the same
-        XCTAssertEqual(list.id, "immutableID")
-        XCTAssertEqual(list.id, "immutableID") // Still the same
     }
     
     // MARK: - Multiple Song Operations
@@ -449,20 +396,20 @@ final class DPSongsModelTests: XCTestCase {
         XCTAssertEqual(model.defaultSongList.songs.count, 5)
     }
     
-    func testRemoveNonexistentSongDoesNotCrash() {
-        let model = DPSongsModel()
-        let song = DPPitchedSong()
-        song.name = "Not In List"
-        if let key = DPKey.majorKeys().first as? DPKey {
-            song.key = key
-        }
-        
-        // Should not crash when removing a song that's not in the list
-        model.defaultSongList.removeSong(song)
-        
-        XCTAssertTrue(true, "Removing nonexistent song did not crash")
+    func testRemovingAnAbsentSongLeavesTheListUnchanged() {
+        let list = DPSongsModel().defaultSongList
+        let existing = DPPitchedSong()
+        existing.name = "Already in list"
+        list.songs = [existing]
+        let missing = DPPitchedSong()
+        missing.name = "Not in list"
+
+        list.removeSong(missing)
+
+        XCTAssertEqual(list.songs.count, 1)
+        XCTAssertTrue(list.songs.first === existing)
     }
-    
+
     // MARK: - Shared Instance Tests
     
     func testSharedInstanceReturnsSameInstance() {
