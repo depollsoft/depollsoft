@@ -10,6 +10,8 @@ import depollsoft.lib.state.StateList
 import depollsoft.lib.toMap
 import depollsoft.pitchperfect.lib.PitchedSong
 import org.json.JSONObject
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * One set list: its songs in order, its name and its place among the lists.
@@ -84,17 +86,31 @@ class SongList constructor() {
                     @Suppress("UNCHECKED_CAST")
                     JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
                 }
-            if (!sameSongs(songs, newSongs)) {
-                // Songs that did not change keep their instance, so a row or an editor holding
-                // one still holds a song in the list.
-                val kept = newSongs.map { new -> songs.firstOrNull { sameSong(it, new) } ?: new }
-                // A replaced or removed song can no longer be reached from its row to stop it.
-                songs.filter { old -> kept.none { it === old } && old.isPlaying }.forEach { it.stop() }
-                songs.replaceWith(kept)
-            }
+            restoreSongs(newSongs)
         } finally {
             isRestoring.set(false)
         }
+    }
+
+    /** Applies decoded songs without storing the snapshot back. */
+    internal fun restoreSongs(newSongs: List<PitchedSong>) {
+        val previous = songs.snapshot()
+        if (sameSongs(previous, newSongs)) return
+        if (previous.isEmpty()) {
+            songs.replaceWith(newSongs)
+            return
+        }
+
+        // Reuse the first unchanged instance even if an old list contains duplicate IDs.
+        val byId = previous.groupBy { it.id }
+        val kept = newSongs.map { new -> byId[new.id]?.firstOrNull { sameSong(it, new) } ?: new }
+
+        // Equality only compares IDs. A replacement with the same ID must still silence the
+        // old instance, which can no longer be reached from its row.
+        val retained = Collections.newSetFromMap(IdentityHashMap<PitchedSong, Boolean>())
+        retained.addAll(kept)
+        previous.filter { it !in retained && it.isPlaying }.forEach { it.stop() }
+        songs.replaceWith(kept)
     }
 
     private fun sameSong(
@@ -105,7 +121,7 @@ class SongList constructor() {
     private fun sameSongs(
         left: List<PitchedSong>,
         right: List<PitchedSong>,
-    ): Boolean = left.size == right.size && left.zip(right).all { sameSong(it.first, it.second) }
+    ): Boolean = left.size == right.size && left.indices.all { sameSong(left[it], right[it]) }
 
     fun sortSongs() {
         songs.replaceWith(songs.sortedBy { it.name.lowercase() })
@@ -146,10 +162,12 @@ class SongList constructor() {
      * list once: a drag's drop.
      */
     fun reorder(order: List<String>) {
-        val byId = songs.associateBy { it.id }
+        val previous = songs.snapshot()
+        val byId = previous.associateBy { it.id }
         val placed = order.mapNotNull { byId[it] }
-        val next = placed + songs.filter { it !in placed }
-        if (next == songs.toList()) return
+        val placedIds = order.toHashSet()
+        val next = placed + previous.filter { it.id !in placedIds }
+        if (next == previous) return
         songs.replaceWith(next)
         changed()
     }
