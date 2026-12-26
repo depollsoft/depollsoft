@@ -440,7 +440,14 @@ final class RealAppFlowUITests: TagMasterUITestCase {
         let alert = app.alerts["New list"]
         XCTAssertTrue(alert.existsOrWait(timeout: 5))
         alert.textFields.firstMatch.typeText(name)
-        alert.buttons["Create"].tap()
+        // The keyboard can still be moving the alert when Create first accepts taps.
+        let create = alert.buttons["Create"]
+        for _ in 0..<3 where alert.exists {
+            XCTAssertTrue(waitUntil(5) { create.exists && create.isEnabled && create.isHittable })
+            create.tap()
+            if alert.waitForNonExistence(timeout: 2) { break }
+        }
+        XCTAssertFalse(alert.exists)
         XCTAssertTrue(listRow(name).existsOrWait(timeout: 5))
     }
 
@@ -450,19 +457,19 @@ final class RealAppFlowUITests: TagMasterUITestCase {
                                          name, "Remove, \(name)")).firstMatch
     }
 
-    /// Deletes a list while editing: its red delete control (the row's leading edge),
-    /// the Delete it reveals, and the question.
-    private func deleteWhileEditing(_ row: XCUIElement) {
+    /// Reveal Delete with the row's leading minus button and answer the named list's alert.
+    private func answerDeleteWhileEditing(_ name: String, action: String) {
+        let row = listRow(name)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
         let delete = app.buttons["Delete"].firstMatch
         XCTAssertTrue(delete.existsOrWait(timeout: 5), "The delete control reveals Delete")
         delete.tap()
-        let confirm = app.alerts.firstMatch
+        let confirm = app.alerts["Delete “\(name)”?"]
         XCTAssertTrue(confirm.existsOrWait(timeout: 5), "Deleting a list asks first")
         XCTAssertTrue(row.exists, "The row stays until the question is answered")
         // A tap while the alert is still animating in is dropped; answer it once it
         // takes taps, and again if it is still up.
-        let answer = confirm.buttons["Delete"]
+        let answer = confirm.buttons[action]
         for _ in 0..<3 where confirm.exists {
             _ = answer.waitUntilHittable(timeout: 3)
             answer.tap()
@@ -490,10 +497,13 @@ final class RealAppFlowUITests: TagMasterUITestCase {
         XCTAssertTrue(waitUntil(5) { self.listRow(second).frame.minY < self.listRow(first).frame.minY },
                       "The dragged list now comes first")
 
-        deleteWhileEditing(listRow(first))
+        answerDeleteWhileEditing(first, action: "Delete")
         XCTAssertTrue(listRow(first).waitForNonExistence(timeout: 5), "The list is gone")
-        // Leave Home as it was.
-        deleteWhileEditing(listRow(second))
+        XCTAssertTrue(listRow(second).exists, "Confirmation removes only the chosen list")
+        XCTAssertFalse(listRow(second).isEnabled, "Home stays in edit mode for the next deletion")
+        answerDeleteWhileEditing(second, action: "Cancel")
+        XCTAssertTrue(listRow(second).exists, "Cancel keeps the list available for another delete")
+        answerDeleteWhileEditing(second, action: "Delete")
         XCTAssertTrue(listRow(second).waitForNonExistence(timeout: 5))
     }
 

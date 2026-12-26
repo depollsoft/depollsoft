@@ -140,6 +140,18 @@ final class FavoritesBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(TMTagLists.customKeys(), ["afterglow-set-k3f9", "chorus-warmups-list"])
     }
 
+    func testVoiceOverDeleteAsksForConfirmationOnce() throws {
+        home(lists: FavoritesBehaviorTests.twoLists)
+        let key = "afterglow-set-k3f9"
+        let id = "home.list.\(key)"
+        let row = try XCTUnwrap(driver.element(id: id))
+        let actions = row.accessibilityCustomActions?.map(\.name) ?? []
+        XCTAssertEqual(actions.filter { $0 == "Delete" }.count, 1, "Actions: \(actions)")
+        XCTAssertTrue(driver.perform(action: "Delete", id: id))
+        XCTAssertEqual(model.deletePrompt?.key, key)
+        XCTAssertTrue(TMTagLists.customKeys().contains(key))
+    }
+
     func testDeletingAListRowAsksBeforeAnythingIsLost() {
         home(lists: FavoritesBehaviorTests.twoLists)
         model.confirmDelete("afterglow-set-k3f9")
