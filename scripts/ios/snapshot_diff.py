@@ -20,7 +20,23 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 
+def identical_files(reference: Path, candidate: Path) -> bool:
+    if reference.stat().st_size != candidate.stat().st_size:
+        return False
+    with reference.open("rb") as a, candidate.open("rb") as b:
+        while chunk := a.read(65536):
+            if chunk != b.read(len(chunk)):
+                return False
+        return not b.read(1)
+
+
 def compare(reference: Path, candidate: Path, out: Path | None):
+    if identical_files(reference, candidate):
+        # Decode once so a pair of truncated captures still fails validation.
+        with Image.open(reference) as image:
+            image.load()
+            return {"changed": 0, "total": image.width * image.height}
+
     a = Image.open(reference).convert("RGB")
     b = Image.open(candidate).convert("RGB")
     if a.size != b.size:
