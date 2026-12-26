@@ -183,6 +183,7 @@ extension DPAppDelegate {
                 fromCache: snapshot.metadata.isFromCache,
                 lists: snapshot.get("lists") as? [String: Any],
                 info: snapshot.get("listInfo") as? [String: Any],
+                prefetch: prefetchTags,
                 seed: { userDoc.setData(TMTagLists.remotePayload(), merge: true) }
             )
         }
@@ -200,16 +201,23 @@ extension DPAppDelegate {
                                    fromCache: Bool,
                                    lists: [String: Any]?,
                                    info: [String: Any]?,
+                                   prefetch: ([Int]) -> Void,
                                    seed: () -> Void) {
         if !exists {
             if !fromCache { seed() }
             return
         }
         let allIds = TMTagLists.applyRemote(lists: lists, info: info)
+        guard !allIds.isEmpty else { return }
 
-        // Prefetch tags
+        // Even unchanged lists can have a cold tag cache. Deduplicate only within this request.
+        var seen = Set<Int>()
+        prefetch(allIds.filter { seen.insert($0).inserted })
+    }
+
+    private static func prefetchTags(_ ids: [Int]) {
         DispatchQueue.global().async {
-            DPTag.query(byIds: allIds.map { NSNumber(value: $0) }, cache: true)
+            DPTag.query(byIds: ids.map { NSNumber(value: $0) }, cache: true)
         }
     }
 
