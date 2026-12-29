@@ -13,6 +13,7 @@ from pathlib import Path
 
 import ios_simulator
 
+CASE_PREFIX = re.compile(r"^\s*Test [Cc]ase\b")
 CASE_STARTED = re.compile(r"^Test [Cc]ase '(.+)' started")
 CASE_FINISHED = re.compile(r"^Test [Cc]ase '(.+)' (passed|failed|skipped)(?: on| \()")
 TESTING_STARTED = re.compile(r"^Testing started")
@@ -262,14 +263,15 @@ def run(command, *,
                             first_test_seen = True
                             active_case = begin[1]
                             case_started = now
-                        if end:
+                        elif CASE_PREFIX.match(line):
                             first_test_seen = True
+                        if end:
                             active_case = None
                             if fail_fast and end[2] == 'failed':
                                 stop('Stopping after the first failed test: ' + line)
-                    # A dying child can omit the final newline. Never retry
-                    # if its output already shows that XCTest ran a case.
-                    if CASE_STARTED.match(buffered) or CASE_FINISHED.match(buffered):
+                    # Xcode can stop mid-line, before the name or verdict.
+                    # Even a partial test case rules out a startup retry.
+                    if CASE_PREFIX.match(buffered):
                         first_test_seen = True
                 elif chunk == b'' or child.poll() is not None:
                     # Only the wrapper may signal a retry. wait() caches the

@@ -106,7 +106,9 @@ class HostedRunnerTests(unittest.TestCase):
 
     def test_exit_codes_and_unterminated_test_output_cannot_trigger_a_retry(self):
         case = "Test Case '-[Example testPass]' started."
-        for line, code in [(case, 75), (case, 70), ('', 75)]:
+        failure = "Test Case '-[Example testFailure]' failed"
+        for line, code in [(case, 75), (case, 70), ('', 75), (failure, 70), (failure + '\n', 70),
+                           ('Test case ', 70), ("Test Case '-[Example", 70)]:
             with self.subTest(line=line, code=code), patch('os.getloadavg', return_value=(1, 0, 0)):
                 status, _ = self.run_fake(f'print({line!r}, end=""); raise SystemExit({code})')
                 self.assertNotIn(status, (0, 75))
