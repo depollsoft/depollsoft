@@ -286,6 +286,7 @@ final class PitchPerfectScreenCatalogTests: PitchPerfectTestCase {
         let app = try launch(.light)
         app.show(tab: 0)
         app.openSettings()
+        settle { app.navigationTitles.contains("Settings") }
         app.sheet.tap(id: "settings.sound")
         settle { app.navigationTitles.contains("Sound") && app.sheet.exists(id: "sound.organ") }
         capture("settings-sound", app, settle: 0.8)
