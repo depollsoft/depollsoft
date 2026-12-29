@@ -4,14 +4,16 @@ import android.os.Looper
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.CollectionReference
-import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.SnapshotMetadata
+import com.google.firebase.firestore.Transaction
 import depollsoft.lib.activity.RichApplication
 import depollsoft.lib.json.JsonSerializer
 import depollsoft.lib.toMap
@@ -345,9 +347,12 @@ class SongsModelSetListsTest {
         val snapshot = Mockito.mock(DocumentSnapshot::class.java)
         val metadata = Mockito.mock(SnapshotMetadata::class.java)
         Mockito.`when`(snapshot.metadata).thenReturn(metadata)
+        Mockito.`when`(snapshot.exists()).thenReturn(true)
         Mockito.`when`(metadata.hasPendingWrites()).thenReturn(echo)
         Mockito.`when`(snapshot.getString("name")).thenReturn(name)
-        Mockito.`when`(snapshot.get("songs", Any::class.java)).thenReturn(listOf(JsonSerializer.serialize(song(title)).toMap()))
+        val songs = listOf(JsonSerializer.serialize(song(title)).toMap())
+        Mockito.`when`(snapshot.get("songs", Any::class.java)).thenReturn(songs)
+        Mockito.`when`(snapshot.data).thenReturn(mapOf("name" to name, "songs" to songs))
         return snapshot
     }
 
@@ -415,6 +420,93 @@ class SongsModelSetListsTest {
         second.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Accepted", home.name)
+    }
+
+    /** Run transaction attempts explicitly. Delay completion so edits and snapshots can interleave. */
+    private fun pendingHomeRename(vararg reads: DocumentSnapshot): TaskCompletionSource<Void> {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val completion = TaskCompletionSource<Void>()
+        val denied = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        val missing = FirebaseFirestoreException("Missing", FirebaseFirestoreException.Code.NOT_FOUND)
+        val firestore = Mockito.mock(FirebaseFirestore::class.java) { call ->
+            if (call.method.name == "runTransaction") {
+                val block = call.getArgument<Transaction.Function<*>>(0)
+                for (read in reads) {
+                    val tx = Mockito.mock(Transaction::class.java, Mockito.RETURNS_SELF)
+                    Mockito.`when`(tx.get(doc)).thenReturn(read)
+                    block.apply(tx)
+                    if (read.exists()) {
+                        Mockito.verify(tx).update(doc, mapOf("name" to "Created"))
+                    } else {
+                        Mockito.verify(tx).set(doc, mapOf("name" to "Created", "songs" to emptyList<Any>()))
+                    }
+                }
+                completion.task
+            } else {
+                Mockito.RETURNS_DEFAULTS.answer(call)
+            }
+        }
+        Mockito.`when`(doc.firestore).thenReturn(firestore)
+        Mockito.doReturn(Tasks.forException<Void>(missing), Tasks.forException<Void>(denied))
+            .`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.restore(homeSnapshot("Previous", "Old song"))
+        home.name = "Created"
+        shadowOf(Looper.getMainLooper()).idle()
+        return completion
+    }
+
+    @Test
+    fun successfulFallbackCreateConfirmsEmptySongsBeforeALaterSongRejection() {
+        val completion = pendingHomeRename(Mockito.mock(DocumentSnapshot::class.java))
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertTrue(home.songs.isEmpty())
+    }
+
+    @Test
+    fun deniedFallbackCreationUsesTheMissingDocumentRead() {
+        val completion = pendingHomeRename(Mockito.mock(DocumentSnapshot::class.java))
+        completion.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Default", model.defaultSongList.name)
+    }
+
+    @Test
+    fun retriedFallbackUsesTheLastReadOfTheRecreatedHome() {
+        val completion = pendingHomeRename(
+            Mockito.mock(DocumentSnapshot::class.java),
+            homeSnapshot("Other device", "Remote song"),
+        )
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertEquals("Remote song", home.songs.single().name)
+    }
+
+    @Test
+    fun newerSnapshotSupersedesTheFallbackRead() {
+        val completion = pendingHomeRename(homeSnapshot("Other device", "Remote song"))
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        home.restore(homeSnapshot("Newer", "Newer song"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertEquals("Newer song", home.songs.single().name)
+    }
+
+    @Test
+    fun failureBeforeATransactionReadDoesNotAssumeAMissingHome() {
+        val completion = pendingHomeRename()
+        completion.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Previous", model.defaultSongList.name)
     }
 
     @Test

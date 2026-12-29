@@ -17,6 +17,7 @@ import depollsoft.pitchperfect.lib.PitchedSong
 import org.json.JSONObject
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * One set list: its songs in order, its name and its place among the lists.
@@ -320,7 +321,12 @@ private class HomeEdits(
     private val onRejected: (Map<String, Any?>) -> Unit,
 ) {
     // A local Firestore echo is not a rollback target. This state lives only for this attachment.
+    private var confirmationVersion = 0L
     var confirmed: Map<String, Any?> = emptyMap()
+        set(value) {
+            field = value
+            confirmationVersion++
+        }
     private val key = "depollsoft.pitchperfect.PendingHome.$owner"
     var pending = Preferences.get<String?>(key)?.let { JSONObject(it).toMap() }.orEmpty()
         private set
@@ -365,10 +371,22 @@ private class HomeEdits(
             // Recheck existence atomically. Another device may have created the document
             // while we were offline. Never seed it with the previous owner's values.
             val latest = pending
-            val initial = mapOf("name" to "Default", "songs" to emptyList<Any>()) + latest
+            val empty = mapOf("name" to "Default", "songs" to emptyList<Any>())
+            val initial = empty + latest
+            val version = confirmationVersion
+            // Firestore may retry this block on a worker. Only hand its last successful
+            // read back to the main thread, even if the subsequent write was denied.
+            val observed = AtomicReference<DocumentSnapshot>()
             document.firestore.runTransaction { tx ->
-                if (tx.get(document).exists()) tx.update(document, latest) else tx.set(document, initial)
-            }.addOnCompleteListener { finish(latest, it) }
+                val snapshot = tx.get(document)
+                observed.set(snapshot)
+                if (snapshot.exists()) tx.update(document, latest) else tx.set(document, initial)
+            }.addOnCompleteListener { completed ->
+                if (!stopped && confirmationVersion == version) {
+                    observed.get()?.let { confirmed = empty + it.data.orEmpty() }
+                }
+                finish(latest, completed)
+            }
         }
     }
 

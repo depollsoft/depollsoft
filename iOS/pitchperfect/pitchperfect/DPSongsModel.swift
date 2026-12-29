@@ -12,6 +12,7 @@
 //
 
 import Foundation
+import os
 import FirebaseAuth
 import FirebaseFirestore
 
@@ -711,14 +712,17 @@ public struct DPAddableSongs {
 /// Unlike custom lists, My Songs must work even when its document is missing. Keep
 /// one write in flight and retain only the owner's unconfirmed fields between launches.
 /// Replacing the attachment releases this queue and invalidates its weak callbacks.
-private final class HomeEdits {
+final class HomeEdits {
     private let document: DocumentReference
     private let key: String
     private var busy = false
     private var retryDelay: TimeInterval = 1
     private(set) var pending: [String: Any]
     // A local Firestore echo is not a rollback target. Keep this state scoped to the attachment.
-    var confirmed: [String: Any] = [:]
+    private var confirmationVersion = 0
+    var confirmed: [String: Any] = [:] {
+        didSet { confirmationVersion += 1 }
+    }
     private let onRejected: ([String: Any]) -> Void
 
     init(document: DocumentReference, owner: String, onRejected: @escaping ([String: Any]) -> Void) {
@@ -760,11 +764,17 @@ private final class HomeEdits {
             // Missing fields must use neutral defaults, never the previous owner's values.
             let document = self.document
             let latest = self.pending
-            var initial: [String: Any] = ["name": "Default", "songs": []]
-            initial.merge(latest) { _, edit in edit }
+            let empty: [String: Any] = ["name": "Default", "songs": []]
+            let initial = empty.merging(latest) { _, edit in edit }
+            let version = self.confirmationVersion
+            // Firestore can retry this block on a worker. Only hand its last successful
+            // read back to the main queue, even if the subsequent write was denied.
+            let observed = OSAllocatedUnfairLock(initialState: Optional<DocumentSnapshot>.none)
             document.firestore.runTransaction({ transaction, failure -> Any? in
                 do {
-                    if try transaction.getDocument(document).exists {
+                    let snapshot = try transaction.getDocument(document)
+                    observed.withLock { $0 = snapshot }
+                    if snapshot.exists {
                         transaction.updateData(latest, forDocument: document)
                     } else {
                         transaction.setData(initial, forDocument: document)
@@ -774,7 +784,11 @@ private final class HomeEdits {
                 }
                 return nil
             }, completion: { [weak self] _, error in
-                self?.finish(latest, error: error)
+                guard let self else { return }
+                if self.confirmationVersion == version, let snapshot = observed.withLock({ $0 }) {
+                    self.confirmed = empty.merging(snapshot.data() ?? [:]) { _, remote in remote }
+                }
+                self.finish(latest, error: error)
             })
         }
     }

@@ -376,6 +376,21 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         XCTAssertTrue(DPSongsModel().defaultSongList.songs.isEmpty)
     }
 
+    func testFallbackCreationConfirmsTheFieldsNotInThePatchWithoutAListener() throws {
+        let owner = localDoc.collection("profiles").document("standalone")
+        let document = owner.collection("songLists").document("default")
+        defer { awaitError("clean up the standalone home") { document.delete(completion: $0) } }
+        let edits = HomeEdits(document: document, owner: owner.path) { _ in
+            XCTFail("The emulator permits creation under this owner")
+        }
+        // With no snapshot listener, only the transaction can replace this stale baseline.
+        edits.confirmed = ["name": "Before", "songs": [DPJsonSerializer.serialize(song("Old"))]]
+        edits.enqueue(["name": "Created"])
+        spinUntil("the fallback transaction to commit") { edits.pending.isEmpty }
+        XCTAssertEqual(edits.confirmed["name"] as? String, "Created")
+        XCTAssertTrue(try XCTUnwrap(edits.confirmed["songs"] as? [Any]).isEmpty)
+    }
+
     func testFirstRejectedRenameAfterAConfirmedRemovalRestoresTheEmptyHome() {
         let old = model.defaultSongList
         let denied = localDoc.firestore.document("denied/fixture")
