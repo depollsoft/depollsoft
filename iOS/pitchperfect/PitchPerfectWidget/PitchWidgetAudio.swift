@@ -152,7 +152,8 @@ enum WidgetInstrumentHook {
 /// The note a widget cell started, set once `start` returns, for its `ended`
 /// callback to compare against (both run on the main actor).
 private final class StartedNote: @unchecked Sendable {
-    var note: AnyObject?
+    // The active cell owns the note, which retains this holder via its callback.
+    weak var note: AnyObject?
 }
 
 /// Whether the widget's own tone players are sounding, readable from any

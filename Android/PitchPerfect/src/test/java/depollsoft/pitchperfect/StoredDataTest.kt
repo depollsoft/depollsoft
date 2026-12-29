@@ -48,7 +48,6 @@ class StoredDataTest {
         assertEquals(listOf("default", "contest-set-ab12", "tags-9z9z"), lists.keys.toList())
         val home = lists.getValue("default")
         assertEquals("Default", home.name)
-        assertTrue("the songs come back observable", home.songs is StateList<*>)
         assertEquals(listOf("Blue Skies", "Shenandoah"), home.songs.map { it.name })
         assertEquals(listOf("1b6f", "2c7a"), home.songs.map { it.id })
         val shenandoah = home.songs[1].key

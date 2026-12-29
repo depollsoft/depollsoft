@@ -160,7 +160,7 @@ struct TagSummaryPage: View {
     /// too large for that), then the lists the tag is on and, under its words, its facts.
     private func lying(_ tag: DPTag) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            if !(tag.writtenKey ?? "").isEmpty || tag.sheetMusicUri != nil {
+            if model.keyNote != nil || tag.sheetMusicUri != nil {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: TMStandDeck.gap) { keyAndMusic(tag) }
                         .fixedSize(horizontal: false, vertical: true)
@@ -176,7 +176,7 @@ struct TagSummaryPage: View {
 
     @ViewBuilder
     private func keyAndMusic(_ tag: DPTag) -> some View {
-        if let key = tag.writtenKey, !key.isEmpty {
+        if let key = model.playableKey {
             TMKeyNoteButton(model: model, title: key, fillsHeight: true)
                 .frame(minHeight: TMStandDeck.controlHeight)
                 .accessibilityIdentifier("summary.key")
@@ -233,7 +233,7 @@ struct TagSummaryPage: View {
         // UIKit held Sheet Music and the key to one height, the taller of the two.
         TMMatchedHeightStack {
             facts(tag)
-            if let key = tag.writtenKey, !key.isEmpty {
+            if let key = model.playableKey {
                 TMCaption(text: "Key").layoutValue(key: TMGapBefore.self, value: 16)
                 TMKeyNoteButton(model: model, title: key, fillsHeight: true)
                     .accessibilityIdentifier("summary.key")

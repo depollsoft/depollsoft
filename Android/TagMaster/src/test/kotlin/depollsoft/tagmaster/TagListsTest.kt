@@ -382,6 +382,41 @@ class TagListsTest {
     // ==================== Sign-in snapshots ====================
 
     @Test
+    fun undoFromBeforeSignInCannotChangeAnExistingAccount() {
+        val favorites = ListModel(TagLists.FAVORITE)
+        favorites.add(7)
+        val undo = requireNotNull(favorites.removeWithUndo(7))
+        ListModel.prepareLocalLists(forUid = "first-owner")
+        ListModel.applyUserSnapshot(true, false, mapOf(TagLists.FAVORITE to listOf(9L)), null)
+        undo()
+        assertEquals(listOf(9), favorites.ids.toList())
+    }
+
+    @Test
+    fun signingBackIntoTheSameAccountInvalidatesPendingUndo() {
+        ListModel.prepareLocalLists(forUid = "same-owner")
+        val favorites = ListModel(TagLists.FAVORITE)
+        favorites.ids = listOf(7, 9)
+        val undo = requireNotNull(favorites.removeWithUndo(7))
+        ListModel.prepareLocalLists(forUid = null)
+        ListModel.prepareLocalLists(forUid = "same-owner")
+        undo()
+        assertEquals(listOf(9), favorites.ids.toList())
+    }
+
+    @Test
+    fun undoSurvivesASnapshotForTheSameAccount() {
+        ListModel.prepareLocalLists(forUid = "same-owner")
+        val favorites = ListModel(TagLists.FAVORITE)
+        favorites.ids = listOf(7, 9)
+        val undo = requireNotNull(favorites.removeWithUndo(7))
+        ListModel.prepareLocalLists(forUid = "same-owner")
+        ListModel.applyUserSnapshot(true, false, mapOf(TagLists.FAVORITE to listOf(10L, 9L)), null)
+        undo()
+        assertEquals(listOf(7, 10, 9), favorites.ids.toList())
+    }
+
+    @Test
     fun prepareLocalLists_keepsListsForTheSameAccountAndDropsThemForAnotherAccount() {
         val local = TagLists.create("Local only")
         ListModel(local).add(9)

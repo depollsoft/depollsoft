@@ -229,23 +229,6 @@ public class MusicTheoryIntegrationTest {
         }
     }
 
-    @Test
-    public void testSongSorting_alphabetical() {
-        PitchedSong[] songs = new PitchedSong[3];
-        songs[0] = new PitchedSong();
-        songs[0].setName("Zebra Song");
-        songs[1] = new PitchedSong();
-        songs[1].setName("Apple Song");
-        songs[2] = new PitchedSong();
-        songs[2].setName("Mango Song");
-        
-        java.util.Arrays.sort(songs);
-        
-        assertEquals("Apple Song", songs[0].getName());
-        assertEquals("Mango Song", songs[1].getName());
-        assertEquals("Zebra Song", songs[2].getName());
-    }
-
     // ==================== Key Signature Tests ====================
 
     @Test

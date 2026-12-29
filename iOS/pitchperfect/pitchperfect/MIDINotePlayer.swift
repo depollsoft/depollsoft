@@ -490,7 +490,8 @@ final class MIDINotePlayer: NSObject, DPNoteInstrumentPlayer {
 /// The token startNote handed out, for its onEnded to find; both are touched
 /// on the main thread (onEnded is delivered there).
 private final class StartedToken {
-    var token: MIDINotePlayer.Token?
+    // The token owns the callback that captures this holder.
+    weak var token: MIDINotePlayer.Token?
     var endedEarly = false
 }
 

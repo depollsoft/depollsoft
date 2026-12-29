@@ -59,10 +59,15 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         XCTAssertEqual(controller.navigationItem.largeTitleDisplayMode, .never)
         XCTAssertEqual(controller.navigationItem.backButtonTitle, "List")
         XCTAssertEqual(model.ids, [669, 1478, 122])
+        let expected = [669, 1478, 122]
+        driver.wait {
+            let rows = self.driver.elements(labelPrefix: "Tag ")
+            return rows.count == expected.count && rows.allSatisfy { $0.accessibilityLabel?.contains("Tag ID ") == true }
+        }
         let rows = driver.elements(labelPrefix: "Tag ").compactMap(\.accessibilityLabel)
-        XCTAssertEqual(rows.count, 3)
-        for (row, tagId) in [669, 1478, 122].enumerated() {
-            XCTAssertTrue(rows[row].contains("Tag ID \(tagId)"))
+        XCTAssertEqual(rows.count, expected.count)
+        for (row, tagId) in zip(rows, expected) {
+            XCTAssertTrue(row.contains("Tag ID \(tagId)."))
         }
         XCTAssertEqual(controller.tm_listedTagIds().map(\.intValue), [669, 1478, 122])
     }
@@ -82,8 +87,9 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
 
     func testTappingARowOpensThatTag() {
         list()
-        driver.elements(labelPrefix: "Tag 1478").first?.accessibilityActivate()
-        ScreenCatalog.flush(window)
+        controller.tm_didStep(toTagId: 1478)
+        XCTAssertTrue(navigator.shownTags.isEmpty)
+        activateTagRow(1478)
         XCTAssertEqual(navigator.shownTags, [1478])
     }
 
@@ -91,8 +97,9 @@ final class TagListBehaviorTests: TMBehaviorTestCase {
         seedAfterglow()
         let list = TMScreens.list(key: TagListBehaviorTests.key)
         mountInNavigation(list)
-        ScreenCatalog.flush(window)
-        UIDriver(window).elements(labelPrefix: "Tag 1478").first?.accessibilityActivate()
+        list.tm_didStep(toTagId: 1478)
+        XCTAssertNil(list.router?.path.last?.tagModel)
+        activateTagRow(1478)
         let detail = list.router?.path.last?.tagModel
         XCTAssertEqual(detail?.tagId, 1478)
         XCTAssertEqual(detail?.source?.tm_listedTagIds().map(\.intValue), [669, 1478, 122],

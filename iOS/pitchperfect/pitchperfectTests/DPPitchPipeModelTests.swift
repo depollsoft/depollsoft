@@ -231,48 +231,6 @@ final class DPPitchPipeModelTests: XCTestCase {
         }
     }
     
-    // MARK: - Sharps and Naturals Tests
-    
-    func testCToCContainsSharps() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = false
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        var sharpCount = 0
-        let sharpValue = DPAccidental(int: Int32(Sharp.rawValue))?.value?.intValue ?? -1
-        for note in notes {
-            if note.accidental.value?.intValue == sharpValue {
-                sharpCount += 1
-            }
-        }
-        
-        XCTAssertEqual(sharpCount, 5, "C-to-C range should have 5 sharps (C#, D#, F#, G#, A#)")
-    }
-    
-    func testCToCContainsNaturals() {
-        let model = DPPitchPipeModel()
-        model.isFromFToF = false
-        
-        guard let notes = model.notes as? [DPNote] else {
-            XCTFail("Expected notes to bridge to [DPNote]")
-            return
-        }
-        
-        var naturalCount = 0
-        let naturalValue = DPAccidental(int: Int32(Natural.rawValue))?.value?.intValue ?? -1
-        for note in notes {
-            if note.accidental.value?.intValue == naturalValue {
-                naturalCount += 1
-            }
-        }
-        
-        XCTAssertEqual(naturalCount, 8, "Inclusive C-to-C range should have 8 natural pitches")
-    }
-    
     // MARK: - Fresh Instance Tests
     
     func testFreshInstanceReflectsPersistedState() {

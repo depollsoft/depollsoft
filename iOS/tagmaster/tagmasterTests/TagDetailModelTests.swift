@@ -48,9 +48,12 @@ final class TagDetailModelTests: XCTestCase {
     private var shownLists: [String] = []
     private var sheets: [TMSheetMusicDocument] = []
     private var files: [String] = []
+    private var originalListOwner: String?
 
     override func setUp() {
         super.setUp()
+        originalListOwner = UserDefaults.standard.string(forKey: TMTagLists.syncedUidDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: TMTagLists.syncedUidDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsInfoDefaultsKey)
         loader = TMControlledTagLoader()
@@ -66,6 +69,8 @@ final class TagDetailModelTests: XCTestCase {
         files.forEach { try? FileManager.default.removeItem(atPath: $0) }
         UserDefaults.standard.removeObject(forKey: TMListsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: TMListsInfoDefaultsKey)
+        DPAppDelegate.disconnectLists()
+        UserDefaults.standard.set(originalListOwner, forKey: TMTagLists.syncedUidDefaultsKey)
         model = nil
         loader = nil
         super.tearDown()
@@ -409,6 +414,55 @@ final class TagDetailModelTests: XCTestCase {
         XCTAssertFalse(model.summary.rated, "Another tag can be rated")
     }
 
+    func testLateRatingCannotReplaceTheNewTagsError() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.rate(4) { _, _ in false }
+        // The completion runs on the main queue, after this synchronous tag switch.
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        model.error = TMRecovery(message: "New tag", retry: nil)
+        XCTAssertFalse(model.summary.ratingBusy)
+        spin(until: { !model.busy.isBusy })
+        XCTAssertEqual(model.error?.message, "New tag")
+        XCTAssertEqual(model.busy.settled, 3)
+    }
+
+    func testNewTagCanRateWhilePreviousRequestFinishes() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.rate(1) { _, _ in false }
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        model.summary.rate(5) { tag, stars in tag.tagId == 42 && stars == 5 }
+        XCTAssertEqual(model.busy.count, 2)
+        spin(until: { !model.busy.isBusy })
+        XCTAssertTrue(model.summary.rated)
+        XCTAssertFalse(model.summary.ratingBusy)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.busy.settled, 4)
+    }
+
+    func testRatingRetryCannotFollowTheDetailToAnotherTag() throws {
+        model.show(tagId: 1809)
+        let original = tag(1809)
+        loader.finish(0, with: original)
+        var attempts: [Int32] = []
+        model.summary.rate(4) { tag, _ in attempts.append(tag.tagId); return false }
+        spin(until: { model.error != nil })
+        let retry = try XCTUnwrap(model.error?.retry)
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        XCTAssertNil(model.error)
+        retry()
+        spin(until: { !model.busy.isBusy })
+        model.show(tagId: 1809)
+        loader.finish(2, with: original)
+        retry()
+        spin(until: { !model.busy.isBusy })
+        XCTAssertEqual(attempts, [1809])
+    }
+
     // MARK: - Sheet music
 
     func testMissingSheetMusicIsNotCachedAndRetryOpensTheReaderOnceItArrives() throws {
@@ -449,6 +503,117 @@ final class TagDetailModelTests: XCTestCase {
         XCTAssertFalse(fetched)
     }
 
+    func testLateSheetDoesNotOpenOverAnotherTag() throws {
+        let original = try tagWithSheet(1809)
+        model.show(tagId: 1809)
+        loader.finish(0, with: original)
+        model.summary.openSheetMusic { _ in Data("pdf".utf8) }
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        XCTAssertFalse(model.summary.sheetMusicBusy)
+        spin(until: { !model.busy.isBusy })
+        XCTAssertTrue(sheets.isEmpty)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.busy.settled, 3)
+    }
+
+    func testSheetRetryDoesNotDownloadAnotherTagsSheet() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: try tagWithSheet(1809))
+        var fetches = 0
+        model.summary.openSheetMusic { _ in fetches += 1; return nil }
+        spin(until: { model.error != nil })
+        let retry = try XCTUnwrap(model.error?.retry)
+        model.show(tagId: 42)
+        loader.finish(1, with: try tagWithSheet(42))
+        retry()
+        spin(until: { !model.busy.isBusy })
+        XCTAssertEqual(fetches, 1)
+        XCTAssertNil(model.error)
+    }
+
+    func testLeavingTheDetailAbandonsOutstandingSummaryWorkEvenAfterReturning() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: try tagWithSheet(1809))
+        model.screenAppeared()
+        model.summary.openSheetMusic { _ in Data("pdf".utf8) }
+        model.summary.rate(4) { _, _ in false }
+        model.screenDisappeared()
+        model.screenAppeared()
+        XCTAssertFalse(model.summary.sheetMusicBusy)
+        spin(until: { !model.busy.isBusy })
+        XCTAssertFalse(model.summary.ratingBusy)
+        XCTAssertTrue(sheets.isEmpty)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.busy.settled, 3)
+    }
+
+    func testACoveredTagStillRecordsItsSuccessfulRating() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.screenAppeared()
+        model.summary.rate(4) { _, _ in true }
+        model.screenDisappeared()
+        spin(until: { !model.busy.isBusy })
+        model.screenAppeared()
+        XCTAssertTrue(model.summary.rated)
+        XCTAssertNil(model.error)
+    }
+
+    func testAnOldRetryCannotSendAfterLeavingAndReturningToTheDetail() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.screenAppeared()
+        var attempts = 0
+        model.summary.rate(4) { _, _ in attempts += 1; return false }
+        spin(until: { model.error != nil })
+        let retry = try XCTUnwrap(model.error?.retry)
+        model.screenDisappeared()
+        model.screenAppeared()
+        retry()
+        spin(until: { !model.busy.isBusy })
+        XCTAssertNil(model.error)
+        XCTAssertEqual(attempts, 1)
+    }
+
+    func testCarryingADetailBetweenShellsKeepsItsSheetRequest() throws {
+        model.show(tagId: 1809)
+        loader.finish(0, with: try tagWithSheet(1809))
+        model.screenAppeared("old")
+        model.summary.openSheetMusic { _ in Data("pdf".utf8) }
+        model.carryAcross()
+        model.screenDisappeared("old")
+        model.screenAppeared("new")
+        spin(until: { !model.busy.isBusy })
+        XCTAssertEqual(sheets.count, 1)
+    }
+
+    func testSwitchingTagsDismissesAndInvalidatesPreviousActions() {
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.showActions()
+        let addFavorite = model.tagActions[0].handler
+        model.showListPicker()
+        model.sharePresented = true
+        model.show(tagId: 42)
+        loader.finish(1, with: tag(42))
+        XCTAssertFalse(model.actionsPresented)
+        XCTAssertNil(model.pickerSource)
+        XCTAssertFalse(model.sharePresented)
+        addFavorite()
+        XCTAssertFalse(model.isFavorite)
+    }
+
+    private func tagWithSheet(_ id: Int32) throws -> DPTag {
+        let loaded = tag(id)
+        let sheet = DPRemoteLocation()
+        sheet.uri = URL(string: "https://example.invalid/\(UUID().uuidString).pdf")
+        sheet.type = "pdf"
+        loaded.sheetMusicUri = sheet
+        files.append(try XCTUnwrap(DPFileCache.path(forKey: sheet.cacheKey)))
+        return loaded
+    }
+
     // MARK: - Chips
 
     func testChipsNameTheTagsListsOpenThemAndOpenThePicker() {
@@ -485,8 +650,110 @@ final class TagDetailModelTests: XCTestCase {
         XCTAssertEqual(TMTagLists.ids(for: key), [669, 1809, 122], "The tag comes back at the position it held")
         XCTAssertEqual(model.summary.memberships, [key])
         XCTAssertTrue(model.undoManager.canRedo)
+        model.undoManager.redo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [669, 122])
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [669, 1809, 122])
 
         model.summary.remove(from: TMTagLists.favoriteKey)
-        XCTAssertEqual(TMTagLists.ids(for: key), [669, 1809, 122], "Removing from a list the tag is not on does nothing")
+        XCTAssertEqual(TMTagLists.ids(for: TMTagLists.favoriteKey), [])
+    }
+
+    func testUndoAndRedoPreserveInterveningListEdits() {
+        let key = TMTagLists.favoriteKey
+        TMTagLists.setIds([669, 1809, 122], for: key)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: key)
+        TMTagLists.setIds([42, 669], for: key)
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [42, 1809, 669])
+        TMTagLists.setIds([1809, 669, 9], for: key)
+        model.undoManager.redo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [669, 9])
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [1809, 669, 9])
+    }
+
+    func testUndoRestoresEachLegacyOccurrenceWithoutDroppingNewEntries() {
+        let key = TMTagLists.favoriteKey
+        TMTagLists.setIds([1809, 42, 1809], for: key)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: key)
+        TMTagLists.add(9, to: key)
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [1809, 42, 1809, 9])
+        model.undoManager.redo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [42, 9])
+    }
+
+    func testUndoDoesNotRecreateAListDeletedElsewhere() {
+        let key = TMTagLists.createList(named: "Set")!
+        TMTagLists.add(1809, to: key)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: key)
+        TMTagLists.deleteList(key)
+        model.undoManager.undo()
+        XCTAssertFalse(TMTagLists.customKeys().contains(key))
+        XCTAssertNil(TMTagLists.storedLists()[key])
+    }
+
+    func testUndoDoesNotMoveAnAlreadyRestoredTag() {
+        let key = TMTagLists.favoriteKey
+        TMTagLists.setIds([1809, 42], for: key)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: key)
+        TMTagLists.add(1809, to: key)
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: key), [42, 1809])
+        XCTAssertFalse(model.undoManager.canRedo)
+    }
+
+    func testUndoDoesNotUploadALocalFavoriteAfterFirstSignIn() {
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [42])
+    }
+
+    func testUndoDoesNotUploadASignedOutEditAfterReconnectingToTheSameAccount() {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        DPAppDelegate.disconnectLists()
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [42])
+    }
+
+    func testUndoSurvivesAnEchoAndRepeatedSignInCallbackForTheCurrentAccount() {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        removeFavoriteBeforeConnecting()
+        connectAndUndo(expected: [1809, 42])
+    }
+
+    private func removeFavoriteBeforeConnecting() {
+        TMTagLists.setIds([1809, 42], for: TMTagLists.favoriteKey)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: TMTagLists.favoriteKey)
+    }
+
+    private func connectAndUndo(expected: [Int]) {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        DPAppDelegate.handleUserSnapshot(exists: true, fromCache: false,
+                                         lists: [TMTagLists.favoriteKey: [42]], info: nil,
+                                         prefetch: { _ in }, seed: { XCTFail("Existing account") })
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: TMTagLists.favoriteKey), expected)
+    }
+
+    func testUndoDoesNotCarryTagsToAnotherAccount() {
+        TMTagLists.prepareLocalLists(forUid: "first")
+        TMTagLists.add(1809, to: TMTagLists.teachableKey)
+        model.show(tagId: 1809)
+        loader.finish(0, with: tag(1809))
+        model.summary.remove(from: TMTagLists.teachableKey)
+        TMTagLists.prepareLocalLists(forUid: "second")
+        model.undoManager.undo()
+        XCTAssertEqual(TMTagLists.ids(for: TMTagLists.teachableKey), [])
     }
 }
