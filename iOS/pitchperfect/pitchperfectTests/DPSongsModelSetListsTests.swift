@@ -79,6 +79,43 @@ final class DPSongsModelSetListsTests: XCTestCase {
                        "You already have a set list with that name.")
     }
 
+    func testUnchangedRenameSucceedsWithoutStoringOrNotifying() {
+        let model = DPSongsModel()
+        // Leave the list unsaved so even a write of identical data is visible.
+        let list = DPSongList(id: "show", name: "Saturday show")
+        model.songLists[list.id] = list
+        let center = NotificationCenter.default
+        let tokens = [list, model].map { sender in
+            center.addObserver(forName: .songsChanged, object: sender, queue: nil) { _ in
+                XCTFail("An unchanged rename should be silent")
+            }
+        }
+        defer { tokens.forEach { center.removeObserver($0) } }
+
+        XCTAssertTrue(model.renameList(list, to: "Saturday show"))
+        XCTAssertTrue(model.renameList(list, to: "  Saturday   show \n"))
+        XCTAssertNil(defaults.dictionary(forKey: DPSongsModel.songListsKey)?[list.id])
+    }
+
+    func testRenameValidatesBeforeComparingTheStoredName() {
+        let model = DPSongsModel()
+        let home = model.defaultSongList
+        XCTAssertFalse(model.renameList(home, to: "Default"))
+        XCTAssertTrue(model.renameList(home, to: "My Songs"))
+        XCTAssertEqual(DPSongsModel().defaultSongList.name, "My Songs")
+    }
+
+    func testRenamePersistsChangesToSpacingCaseAndUnicode() {
+        let model = DPSongsModel()
+        let list = DPSongList(id: "show", name: "  Café   show ")
+        model.songLists[list.id] = list
+        for name in ["Café show", "Café Show", "Cafe\u{301} Show"] {
+            XCTAssertTrue(model.renameList(list, to: name))
+            let stored = DPSongsModel().songLists[list.id]?.name
+            XCTAssertEqual(stored.map { Array($0.utf8) }, Array(name.utf8))
+        }
+    }
+
     func testNamesAreTrimmedAndCollapsed() {
         XCTAssertEqual(DPSongsModel.normalizeName("  Saturday    show \n"), "Saturday show")
         let model = DPSongsModel()
