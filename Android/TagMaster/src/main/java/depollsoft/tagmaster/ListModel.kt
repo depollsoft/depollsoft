@@ -106,6 +106,17 @@ class ListModel private constructor(
         if (store.remove(Integer.valueOf(id))) changed()
     }
 
+    /** Restore only this removal, using the current order and only while this list still exists. */
+    internal fun removeWithUndo(id: Int): (() -> Unit)? {
+        val index = store.indexOf(id)
+        if (index < 0) return null
+        val owner = ownerGeneration
+        remove(id)
+        return {
+            if (owner == ownerGeneration && listName in TagLists.allKeys()) insert(id, index)
+        }
+    }
+
     fun reset() {
         if (store.isEmpty()) return
         store.clear()
@@ -155,6 +166,10 @@ class ListModel private constructor(
     companion object {
         private const val LISTS_KEY = "tagmaster.lists"
         private const val SYNCED_UID_KEY = "tagmaster.syncedUid"
+
+        // Favorites and Teachable Tags have the same keys in every account.
+        private var ownerGeneration = 0L
+        private var connectedUid: String? = null
 
         private val preferences: MutableMap<String, StateList<Int>> by lazy {
             decodeLists(Preferences.get(LISTS_KEY))
@@ -227,6 +242,7 @@ class ListModel private constructor(
          * account signs in: the lists here belong to the account that last synced them.
          */
         internal fun forgetLocalLists() {
+            ownerGeneration++
             val wasStoring = shouldStore
             shouldStore = false
             try {
@@ -245,7 +261,13 @@ class ListModel private constructor(
          * never uploaded into another user's brand-new document. Signing out keeps the lists, and
          * the same account signing back in finds them untouched. Returns whether lists were dropped.
          */
-        internal fun prepareLocalLists(forUid: String): Boolean {
+        internal fun prepareLocalLists(forUid: String?): Boolean {
+            // An Undo belongs to this session, even if the same account signs back in.
+            if (connectedUid != forUid) {
+                connectedUid = forUid
+                ownerGeneration++
+            }
+            if (forUid == null) return false
             val synced = Preferences.get<String>(SYNCED_UID_KEY)
             Preferences.set(SYNCED_UID_KEY, forUid)
             if (synced == null || synced == forUid) return false
@@ -331,8 +353,8 @@ class ListModel private constructor(
         fun connectToFirestore() {
             registration?.remove()
             val user = Firebase.auth.currentUser
+            prepareLocalLists(forUid = user?.uid)
             if (user != null) {
-                prepareLocalLists(forUid = user.uid)
                 val userDoc = Firebase.firestore.document("users/${user.uid}")
                 // Metadata changes are included so the server's confirmation of a missing
                 // document arrives even when nothing else changed; see applyUserSnapshot.
