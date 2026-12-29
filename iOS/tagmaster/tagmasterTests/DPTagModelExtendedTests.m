@@ -144,12 +144,29 @@
     XCTAssertNil(note);
 }
 
-- (void)testKeyNoteWithEmptyKey {
-    self.tag.writtenKey = @"";
-    // Note: The actual code crashes on empty string due to substringToIndex:
-    // This documents the current behavior - a fix would make this return nil
-    XCTAssertThrowsSpecificNamed([self.tag keyNote], NSException, NSRangeException,
-                                  @"keyNote should throw NSRangeException on empty key");
+- (void)testKeyNoteRejectsEmptyAndMalformedKeys {
+    for (NSString *key in @[@"", @"  ", @"Major:", @": Minor", @":", @"H", @"B?", @"Chorus", @"C::", @"A B", @"D b", @"Major: C Minor"]) {
+        self.tag.writtenKey = key;
+        XCTAssertNil([self.tag keyNote], @"Invalid key: %@", key);
+    }
+}
+
+- (void)testKeyNoteAcceptsTheCatalogModeBeforeOrAfterTheNote {
+    self.tag.writtenKey = @"Bb";
+    DPNote *flat = [self.tag keyNote];
+    for (NSString *key in @[@"Major:Bb", @"Major Bb", @"minor: B♭", @"Bb: Major", @"Bb Minor:"]) {
+        self.tag.writtenKey = key;
+        XCTAssertEqualObjects([self.tag keyNote], flat, @"Key: %@", key);
+    }
+    self.tag.writtenKey = @"Minor: F#";
+    XCTAssertEqualObjects([self.tag keyNote].accidental, [DPAccidental enumWithInt:Sharp]);
+}
+
+- (void)testKeyNoteAcceptsUnicodeAccidentals {
+    self.tag.writtenKey = @"F♯ Minor";
+    XCTAssertEqualObjects([self.tag keyNote].accidental, [DPAccidental enumWithInt:Sharp]);
+    self.tag.writtenKey = @"B♭: Major";
+    XCTAssertEqualObjects([self.tag keyNote].accidental, [DPAccidental enumWithInt:Flat]);
 }
 
 - (void)testKeyNoteWithFlatKey {

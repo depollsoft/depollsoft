@@ -4,10 +4,13 @@ import argparse
 import json
 import os
 import plistlib
+import shutil
+import subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import ios_run
+import ios_simulator
 from ios_test_results import check_durations, validate
 
 # Unit suites run on every PR. Pitch Perfect's scheme runs both pitchperfectTests
@@ -89,6 +92,27 @@ def command(suite, destination, products=Path('DerivedData/Build/Products')):
             'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator']
 
 
+def run_suite(suite, destination):
+    def attempt():
+        return ios_run.run(command(suite, destination), fail_fast=True,
+                           test_timeout=case_timeout(suite),
+                           keep_simulator_booted=True,
+                           startup_probe_seconds=float(os.environ.get('IOS_STARTUP_PROBE_SECONDS', '0')))
+
+    status = attempt()
+    if status != ios_run.NEVER_STARTED:
+        return status
+    # A starved VM can stall before the first test. Nothing has been tested yet, so
+    # restarting the simulator and trying once more cannot hide a failing test.
+    print(f'{suite}: no test started; restarting the simulator and trying once more', flush=True)
+    try:
+        ios_simulator.shutdown(destination.rsplit('id=', 1)[-1], timeout=180)
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f'Simulator shutdown did not complete: {error}', flush=True)
+    shutil.rmtree(f'{suite}-results.xcresult', ignore_errors=True)
+    return attempt()
+
+
 def summarize(directory, expected):
     rows = ['### iOS CI', '', '| Suite | Passed | Skipped | Line coverage |',
             '| --- | ---: | ---: | ---: |']
@@ -115,6 +139,27 @@ def summarize(directory, expected):
     return '\n'.join(rows) + '\n', errors
 
 
+def arm_native_deadline():
+    """One CLI process per suite. Include boot, both attempts and any restart."""
+    import signal
+    import time
+
+    deadline = os.environ.get('IOS_NATIVE_DEADLINE')
+    if not deadline:
+        return
+
+    def expired(*_):
+        # SystemExit unwinds ios_run's child cleanup and cannot be mistaken
+        # for a recoverable simulator shutdown error or a startup failure.
+        raise SystemExit('::error::iOS native test deadline reached. Reserving time for cleanup and reporting.')
+
+    remaining = float(deadline) - time.time()
+    if remaining <= 0:
+        expired()
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -131,6 +176,9 @@ def main():
     summary = sub.add_parser('summarize')
     summary.add_argument('directory', type=Path)
     args = parser.parse_args()
+    if args.action == 'run':
+        arm_native_deadline()
+
     if args.action == 'matrix':
         print(json.dumps(matrix(args.extended, args.app)))
         return 0
@@ -138,10 +186,7 @@ def main():
         validate_products(matrix(args.extended, args.app))
         return 0
     if args.action == 'run':
-        return ios_run.run(command(args.suite, args.destination), fail_fast=True,
-                           test_timeout=case_timeout(args.suite),
-                           keep_simulator_booted=True,
-                           startup_probe_seconds=float(os.environ.get('IOS_STARTUP_PROBE_SECONDS', '0')))
+        return run_suite(args.suite, args.destination)
     text, errors = summarize(args.directory, json.loads(os.environ['IOS_TEST_MATRIX']))
     Path('ios-ci-comment.md').write_text(text)
     print(text)
