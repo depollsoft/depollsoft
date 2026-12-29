@@ -453,7 +453,7 @@ class SongsModel private constructor() {
         if (listener != null) allListeners.add(listener)
     }
 
-    private fun replaceMissingHome(lists: Map<String, SongList>): Map<String, SongList> {
+    internal fun replaceMissingHome(lists: Map<String, SongList>): Map<String, SongList> {
         val previous = lists[DEFAULT_ID]
         if (previous?.hasPendingHomeEdits() == true) {
             previous.restore(null)
@@ -462,6 +462,8 @@ class SongsModel private constructor() {
         previous?.discardLocally()
         val home = newDefaultList()
         home.setParent(userDoc)
+        // A confirmed removal, unlike ordinary attachment, supplies a known rollback value.
+        home.restore(null)
         return lists + (DEFAULT_ID to home)
     }
 

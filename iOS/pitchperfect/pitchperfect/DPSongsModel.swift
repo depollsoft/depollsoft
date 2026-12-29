@@ -219,7 +219,7 @@ public struct DPAddableSongs {
         })
     }
 
-    private func replaceMissingHome() {
+    func replaceMissingHome() {
         let previous = songLists[Self.defaultListId]
         if let previous, previous.homeEdits?.pending.isEmpty == false {
             previous.restore(snapshot: nil)
@@ -228,6 +228,8 @@ public struct DPAddableSongs {
         previous?.discardLocally()
         let home = DPSongList(id: Self.defaultListId, name: "Default")
         home.setParent(userRef: userDoc)
+        // A confirmed removal, unlike ordinary attachment, supplies a known rollback value.
+        home.homeEdits?.confirmed = ["name": home.name, "songs": []]
         songLists[Self.defaultListId] = home
     }
 
@@ -593,13 +595,25 @@ public struct DPAddableSongs {
 
     /// A missing home snapshot has neutral defaults for fields this owner hasn't edited.
     func restore(snapshot: DocumentSnapshot?) {
-        self.name = (homeEdits?.pending["name"] ?? snapshot?.get("name")) as? String ?? (snapshot == nil ? "Default" : id)
-        self.order = (snapshot?.get("order") as? NSNumber)?.intValue
-
-        let serializedSongs = (homeEdits?.pending["songs"] ?? snapshot?.get("songs")) as? [[AnyHashable: Any]] ?? []
-        self.songs = serializedSongs.compactMap {
-            DPJsonSerializer.deserializeDictionary($0) as? DPPitchedSong
+        let remoteName = snapshot?.get("name") as? String ?? (snapshot == nil ? "Default" : id)
+        let remoteSongs = snapshot?.get("songs") as? [[AnyHashable: Any]] ?? []
+        if snapshot?.metadata.hasPendingWrites != true {
+            homeEdits?.confirmed = ["name": remoteName, "songs": remoteSongs]
         }
+        name = homeEdits?.pending["name"] as? String ?? remoteName
+        order = (snapshot?.get("order") as? NSNumber)?.intValue
+        restoreSongs(homeEdits?.pending["songs"] as? [[AnyHashable: Any]] ?? remoteSongs)
+    }
+
+    private func restoreSongs(_ serialized: [[AnyHashable: Any]]) {
+        songs = serialized.compactMap { DPJsonSerializer.deserializeDictionary($0) as? DPPitchedSong }
+    }
+
+    private func restoreRejected(_ fields: [String: Any]) {
+        guard !isDeleted else { return }
+        if let restored = fields["name"] as? String { name = restored }
+        if let restored = fields["songs"] as? [[AnyHashable: Any]] { restoreSongs(restored) }
+        store(remote: .localOnly)
     }
 
     @objc public func addSong(_ song: DPPitchedSong) {
@@ -635,7 +649,9 @@ public struct DPAddableSongs {
         homeEdits?.clear()
         self.reference = userRef?.collection("songLists").document(self.id)
         if id == DPSongsModel.defaultListId, let userRef, let reference {
-            homeEdits = HomeEdits(document: reference, owner: userRef.path)
+            homeEdits = HomeEdits(document: reference, owner: userRef.path) { [weak self] fields in
+                self?.restoreRejected(fields)
+            }
         } else {
             homeEdits = nil
         }
@@ -701,9 +717,13 @@ private final class HomeEdits {
     private var busy = false
     private var retryDelay: TimeInterval = 1
     private(set) var pending: [String: Any]
+    // A local Firestore echo is not a rollback target. Keep this state scoped to the attachment.
+    var confirmed: [String: Any] = [:]
+    private let onRejected: ([String: Any]) -> Void
 
-    init(document: DocumentReference, owner: String) {
+    init(document: DocumentReference, owner: String, onRejected: @escaping ([String: Any]) -> Void) {
         self.document = document
+        self.onRejected = onRejected
         key = "depollsoft.pitchperfect.PendingHome.\(owner)"
         pending = UserDefaults.standard.dictionary(forKey: key) ?? [:]
     }
@@ -773,11 +793,17 @@ private final class HomeEdits {
             default: break
             }
         }
-        // Drop acknowledged and permanently rejected values, preserving any newer edits.
-        busy = false
         retryDelay = 1
         pending = pending.filter { (sent[$0.key] as? NSObject)?.isEqual($0.value) != true }
         save()
+        if error == nil {
+            // A newer edit can be queued before this write's server snapshot arrives.
+            confirmed.merge(sent) { _, accepted in accepted }
+        } else {
+            let rollback = confirmed.filter { sent[$0.key] != nil && pending[$0.key] == nil }
+            if !rollback.isEmpty { onRejected(rollback) }
+        }
+        busy = false
         flush()
     }
 }

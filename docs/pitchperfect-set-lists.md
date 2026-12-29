@@ -269,8 +269,10 @@ both platforms for when it grows one.
   resume pending work for the same account after an offline relaunch. Transient
   failures retry with exponential delays up to one minute. An acknowledgment
   or permanent rejection clears only the submitted field values that have not
-  changed again. Explicit sign-out, switching owners or seeding replaces the
-  app's pending queue. This does not cancel writes already handed to Firestore.
+  changed again. For a rejected field, the client restores the latest known
+  server value in memory and local storage without another write to Firestore.
+  Explicit sign-out, switching owners or seeding replaces the app's pending
+  queue. This does not cancel writes already handed to Firestore.
   If an edit reaches a missing home document, a transaction rechecks existence,
   then updates just the edited fields or creates a complete document using
   `Default` and an empty song array for missing fields.

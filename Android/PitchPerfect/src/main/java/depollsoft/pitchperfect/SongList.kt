@@ -77,7 +77,7 @@ class SongList constructor() {
         homeEdits?.stop()
         reference = userRef?.collection("songLists")?.document(id)
         homeEdits = if (id == SongsModel.DEFAULT_ID && userRef != null) {
-            HomeEdits(requireNotNull(reference), userRef.path)
+            HomeEdits(requireNotNull(reference), userRef.path, ::restoreRejected)
         } else null
     }
 
@@ -89,21 +89,35 @@ class SongList constructor() {
 
     /** A missing home snapshot has neutral defaults for fields this owner hasn't edited. */
     fun restore(snapshot: DocumentSnapshot?) {
-        val rawSongs = homeEdits?.pending?.get("songs") ?: snapshot?.getField<Any>("songs")
+        val remoteName = snapshot?.getString("name") ?: if (id == SongsModel.DEFAULT_ID) "Default" else id
+        val remoteSongs = snapshot?.getField<Any>("songs") ?: emptyList<Any>()
+        val edits = homeEdits
+        if (edits != null && snapshot?.metadata?.hasPendingWrites() != true) {
+            edits.confirmed = mapOf("name" to remoteName, "songs" to remoteSongs)
+        }
+        order = snapshot?.getLong("order")
+        applyFields(edits?.pending?.get("name") as? String ?: remoteName, edits?.pending?.get("songs") ?: remoteSongs)
+    }
+
+    /** Roll back only rejected fields. A detached owner must never overwrite the current list. */
+    private fun restoreRejected(fields: Map<String, Any?>) {
+        if (isDeleted || !SongsModel.isInitialized) return
+        val model = SongsModel.get()
+        val lists = model.songLists
+        if (lists[id] !== this) return
+        applyFields(fields["name"] as? String, fields["songs"])
+        model.songLists = lists
+    }
+
+    private fun applyFields(restoredName: String?, rawSongs: Any?) {
         try {
-            // Set the guard before changing name: a name change is stored, and storing it
-            // unguarded would feed the snapshot straight back into Firestore before the songs
-            // have been restored.
             isRestoring.set(true)
-            name = homeEdits?.pending?.get("name") as? String ?: snapshot?.getString("name")
-                ?: if (id == SongsModel.DEFAULT_ID) "Default" else id
-            order = snapshot?.getLong("order")
-            val newSongs =
-                (rawSongs as? List<*>).orEmpty().map {
-                    @Suppress("UNCHECKED_CAST")
-                    JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
-                }
-            restoreSongs(newSongs)
+            if (restoredName != null) name = restoredName
+            if (rawSongs == null) return
+            restoreSongs((rawSongs as? List<*>).orEmpty().map {
+                @Suppress("UNCHECKED_CAST")
+                JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
+            })
         } finally {
             isRestoring.set(false)
         }
@@ -303,7 +317,10 @@ class SongList constructor() {
 private class HomeEdits(
     private val document: DocumentReference,
     owner: String,
+    private val onRejected: (Map<String, Any?>) -> Unit,
 ) {
+    // A local Firestore echo is not a rollback target. This state lives only for this attachment.
+    var confirmed: Map<String, Any?> = emptyMap()
     private val key = "depollsoft.pitchperfect.PendingHome.$owner"
     var pending = Preferences.get<String?>(key)?.let { JSONObject(it).toMap() }.orEmpty()
         private set
@@ -340,9 +357,8 @@ private class HomeEdits(
         val sent = pending
         document.update(sent).addOnCompleteListener { result ->
             if (stopped) return@addOnCompleteListener
-            val code = result.writeError()
-            if (code != FirebaseFirestoreException.Code.NOT_FOUND) {
-                finish(sent, code)
+            if (result.writeError() != FirebaseFirestoreException.Code.NOT_FOUND) {
+                finish(sent, result)
                 return@addOnCompleteListener
             }
 
@@ -352,13 +368,13 @@ private class HomeEdits(
             val initial = mapOf("name" to "Default", "songs" to emptyList<Any>()) + latest
             document.firestore.runTransaction { tx ->
                 if (tx.get(document).exists()) tx.update(document, latest) else tx.set(document, initial)
-            }.addOnCompleteListener { finish(latest, it.writeError()) }
+            }.addOnCompleteListener { finish(latest, it) }
         }
     }
 
-    private fun finish(sent: Map<String, Any?>, error: FirebaseFirestoreException.Code?) {
+    private fun finish(sent: Map<String, Any?>, result: Task<*>) {
         if (stopped) return
-        when (error) {
+        when (result.writeError()) {
             FirebaseFirestoreException.Code.ABORTED,
             FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
             FirebaseFirestoreException.Code.UNAVAILABLE,
@@ -376,12 +392,17 @@ private class HomeEdits(
             }
             else -> Unit
         }
-        // Acknowledged or permanently rejected values stop shadowing remote snapshots.
-        // Keep any field the user edited again while the request was in flight.
-        busy = false
         retryDelay = 1_000L
         pending = pending.filter { (field, value) -> sent[field] != value }
         save()
+        if (result.isSuccessful) {
+            // A newer edit can be queued before this write's server snapshot arrives.
+            confirmed = confirmed + sent
+        } else {
+            val rollback = confirmed.filterKeys { it in sent && it !in pending }
+            if (rollback.isNotEmpty()) onRejected(rollback)
+        }
+        busy = false
         flush()
     }
 }

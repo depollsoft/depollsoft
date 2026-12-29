@@ -332,6 +332,64 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         spinUntil("accept the remote name", timeout: 3) { self.model.defaultSongList.name == "Remote" }
     }
 
+    func testRejectedRenameRestoresTheLastSnapshotToMemoryAndDisk() throws {
+        let before = try XCTUnwrap(awaitList("default") { $0.exists })
+        write("default", ["name": "Remote", "songs": [DPJsonSerializer.serialize(song("Encore"))]])
+        let latest = try XCTUnwrap(awaitList("default") { $0.get("name") as? String == "Remote" })
+        // Drive the order explicitly. The emulator rejects this write while no live
+        // listener can deliver another snapshot to accidentally repair the list.
+        model.detachFromFirestore()
+        let denied = localDoc.firestore.document("denied/fixture")
+        let home = model.defaultSongList
+        home.setParent(userRef: denied)
+        XCTAssertTrue(model.renameList(home, to: "Rejected"))
+        home.restore(snapshot: before)
+        home.restore(snapshot: latest)
+        XCTAssertEqual(home.name, "Rejected")
+        XCTAssertEqual(home.songs.map(\.name), ["Encore"])
+
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(home.name, "Remote")
+        let saved = DPSongsModel().defaultSongList
+        XCTAssertEqual(saved.name, "Remote")
+        XCTAssertEqual(saved.songs.map(\.name), ["Encore"])
+    }
+
+    func testRejectedSongEditRestoresTheSnapshotEvenIfHomeWasRemoved() throws {
+        let before = try XCTUnwrap(awaitList("default") { $0.exists })
+        model.detachFromFirestore()
+        let denied = localDoc.firestore.document("denied/fixture")
+        let home = model.defaultSongList
+        home.setParent(userRef: denied)
+        home.addSong(song("Rejected song"))
+        home.storeValue()
+        home.restore(snapshot: before)
+        home.restore(snapshot: nil)
+        XCTAssertEqual(home.songs.map(\.name), ["Rejected song"])
+
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertTrue(home.songs.isEmpty)
+        XCTAssertTrue(DPSongsModel().defaultSongList.songs.isEmpty)
+    }
+
+    func testFirstRejectedRenameAfterAConfirmedRemovalRestoresTheEmptyHome() {
+        let old = model.defaultSongList
+        let denied = localDoc.firestore.document("denied/fixture")
+        model.attachToFirestore(userDoc: denied, store: false)
+        model.replaceMissingHome()
+        XCTAssertTrue(old.isDeleted)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Rejected"))
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(model.defaultSongList.name, "Default")
+        XCTAssertEqual(DPSongsModel().defaultSongList.name, "Default")
+    }
+
     func testFirstRenameAfterSigningInWithNoHomeDocumentCreatesACompleteOne() throws {
         model.detachFromFirestore()
         let home = model.defaultSongList

@@ -6,6 +6,8 @@ import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.SnapshotMetadata
 import com.google.firebase.firestore.EventListener
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
@@ -337,6 +339,115 @@ class SongsModelSetListsTest {
         assertFalse(model.defaultSongList.hasPendingHomeEdits())
         assertNull(Preferences.get<String?>("depollsoft.pitchperfect.PendingHome.users/owner"))
         Mockito.verify(doc).update(mapOf("name" to "Rejected again"))
+    }
+
+    private fun homeSnapshot(name: String, title: String, echo: Boolean = false): DocumentSnapshot {
+        val snapshot = Mockito.mock(DocumentSnapshot::class.java)
+        val metadata = Mockito.mock(SnapshotMetadata::class.java)
+        Mockito.`when`(snapshot.metadata).thenReturn(metadata)
+        Mockito.`when`(metadata.hasPendingWrites()).thenReturn(echo)
+        Mockito.`when`(snapshot.getString("name")).thenReturn(name)
+        Mockito.`when`(snapshot.get("songs", Any::class.java)).thenReturn(listOf(JsonSerializer.serialize(song(title)).toMap()))
+        return snapshot
+    }
+
+    @Test
+    fun deniedRenameRestoresTheLatestServerNameOnScreenAndDiskWithoutEchoing() {
+        PitchPerfectApplication.registerStorageAliases()
+        Preferences.setTestMode(false)
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val result = TaskCompletionSource<Void>()
+        Mockito.doReturn(result.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Denied"
+        home.restore(homeSnapshot("Older", "Old"))
+        home.restore(homeSnapshot("Newest", "Keep"))
+        home.restore(homeSnapshot("Denied", "Keep", echo = true))
+        model.songLists = model.songLists // Persist the overlaid snapshot, as the listener does.
+        assertEquals("Denied", home.name)
+        val retained = home.songs.single()
+
+        result.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Newest", home.name)
+        assertTrue(retained === home.songs.single())
+        val saved = Preferences.get<Map<String, SongList>>("depollsoft.pitchperfect.SongLists").getValue(SongsModel.DEFAULT_ID)
+        assertEquals("Newest", saved.name)
+        assertEquals("Keep", saved.songs.single().name)
+        Mockito.verify(doc).update(mapOf("name" to "Denied"))
+        Mockito.verifyNoMoreInteractions(doc)
+    }
+
+    @Test
+    fun deniedSongEditHonorsMissingHomeAndLeavesANewerRenamePending() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val result = TaskCompletionSource<Void>()
+        val rename = TaskCompletionSource<Void>()
+        Mockito.doReturn(result.task, rename.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.addSong(song("Denied"))
+        home.name = "Newer"
+        home.restore(homeSnapshot("Older", "Old"))
+        home.restore(null)
+        assertEquals("Denied", home.songs.single().name)
+
+        result.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(home.songs.isEmpty())
+        assertEquals("Newer", home.name)
+        assertTrue(home.hasPendingHomeEdits())
+        Mockito.verify(doc).update(mapOf("name" to "Newer"))
+    }
+
+    @Test
+    fun aLaterRejectionRestoresTheAcknowledgedNameInsteadOfAnOlderSnapshot() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val first = TaskCompletionSource<Void>()
+        val second = TaskCompletionSource<Void>()
+        Mockito.doReturn(first.task, second.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Accepted"
+        home.restore(homeSnapshot("Older", "Keep"))
+        home.name = "Rejected"
+        first.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Rejected", home.name)
+        second.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Accepted", home.name)
+    }
+
+    @Test
+    fun firstRejectedRenameAfterAConfirmedRemovalRestoresTheEmptyHome() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        Mockito.doReturn(Tasks.forException<Void>(failure)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val previous = model.defaultSongList
+        model.songLists = model.replaceMissingHome(model.songLists)
+        assertTrue(previous.isDeleted)
+        model.defaultSongList.name = "Rejected"
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Default", model.defaultSongList.name)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+        Mockito.verify(doc).update(mapOf("name" to "Rejected"))
+        Mockito.verifyNoMoreInteractions(doc)
+    }
+
+    @Test
+    fun rejectedWriteFromADetachedOwnerCannotRestoreThatOwnersSnapshot() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val oldWrite = TaskCompletionSource<Void>()
+        Mockito.doReturn(oldWrite.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Rejected"
+        home.restore(homeSnapshot("Previous owner", "Old song"))
+        model.detachFromFirestore()
+        attachDocuments()
+        home.restore(homeSnapshot("Next owner", "New song"))
+        oldWrite.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Next owner", home.name)
+        assertEquals("New song", home.songs.single().name)
     }
 
     @Test
