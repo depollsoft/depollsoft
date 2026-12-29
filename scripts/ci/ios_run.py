@@ -13,9 +13,17 @@ from pathlib import Path
 
 import ios_simulator
 
+CASE_PREFIX = re.compile(r"^\s*Test [Cc]ase\b")
 CASE_STARTED = re.compile(r"^Test [Cc]ase '(.+)' started")
 CASE_FINISHED = re.compile(r"^Test [Cc]ase '(.+)' (passed|failed|skipped)(?: on| \()")
 TESTING_STARTED = re.compile(r"^Testing started")
+# XCTest never began a test, so the run says nothing about the tests themselves
+# (EX_TEMPFAIL).
+NEVER_STARTED = 75
+# xcodebuild's status when it cannot run the tests at all: for one, a starved VM's
+# simulator service not answering in time ("Unable to find a device"). Failing
+# tests give 65.
+CANNOT_RUN = 70
 
 
 def _summarize_sample(sample_text, max_lines=30):
@@ -117,6 +125,61 @@ def signal_command(child, signum):
             child.send_signal(signum)
 
 
+def start_diagnostics(simulator, pid):
+    # Give the sampler and its tools their own process group. A stuck child must
+    # not be left competing with result extraction after the watchdog returns.
+    try:
+        return subprocess.Popen([sys.executable, '-B', __file__, '--sample-simulator', simulator, str(pid)],
+                                start_new_session=True)
+    except OSError as error:
+        print(f'Cannot start diagnostic sampler: {error}', flush=True)
+        return None
+
+
+def wait_for_exit(process, timeout, kill_timeout):
+    try:
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            signal_command(process, signal.SIGKILL)
+            process.wait(timeout=kill_timeout)
+    except (SystemExit, KeyboardInterrupt):
+        # A deadline or cancellation can interrupt either wait. A surviving
+        # process group would keep the workflow's log pipe open.
+        signal_command(process, signal.SIGKILL)
+        try:
+            process.wait(timeout=kill_timeout)
+        except subprocess.TimeoutExpired:
+            print('[ios_run] Interrupted process did not exit promptly', flush=True)
+        raise
+
+
+def finish_diagnostics(worker):
+    try:
+        wait_for_exit(worker, timeout=5, kill_timeout=2)
+    except subprocess.TimeoutExpired:
+        print('[ios_run] Diagnostic sampler did not exit promptly', flush=True)
+
+
+def settle_hosted_runner():
+    # bootstatus can finish while the VM is still heavily oversubscribed.
+    # Read the kernel's load average directly: even spawning ps can stall.
+    cores = os.cpu_count() or 1
+    started = time.monotonic()
+    while True:
+        try:
+            load = os.getloadavg()[0]
+        except OSError as error:
+            print(f'[ios_run] Host load unavailable: {error}', flush=True)
+            return
+        elapsed = time.monotonic() - started
+        remaining = 30 - elapsed
+        print(f'[ios_run] {elapsed:.0f}s after boot, host load {load:.1f} on {cores} CPUs', flush=True)
+        if load < 2 * cores or remaining <= 0:
+            return
+        time.sleep(min(5, remaining))
+
+
 def run(command, *,
         fail_fast=False, startup_timeout=300, launch_timeout=900, test_timeout=30, shutdown_timeout=15,
         keep_simulator_booted=False, startup_probe_seconds=0):
@@ -133,9 +196,14 @@ def run(command, *,
 
     signal.signal(signal.SIGINT, interrupted)
     signal.signal(signal.SIGTERM, interrupted)
+    hosted = (keep_simulator_booted and os.environ.get('GITHUB_ACTIONS') == 'true'
+              and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
+    diagnostics = None
     try:
         if simulator:
             ios_simulator.boot(simulator)
+            if hosted:
+                settle_hosted_runner()
         child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  start_new_session=True,
                                  env=dict(os.environ, NSUnbufferedIO='YES'))
@@ -146,20 +214,28 @@ def run(command, *,
         active_case = None
         case_started = None
         stopping = None
+        never_started = False
         buffered = ''
         decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
 
         def stop(reason):
-            nonlocal stopping
+            nonlocal stopping, diagnostics
             if stopping is None:
                 print('::error::' + reason, flush=True)
                 stopping = time.monotonic()
                 signal_command(child, signal.SIGINT)
                 if simulator:
-                    # Profiling competes with the simulator on small runners.
-                    # Capture diagnostics only after deciding the run failed.
-                    threading.Thread(target=sample_simulator_apps,
-                                     args=(simulator, child.pid)).start()
+                    if hosted:
+                        # Leave evidence in the test log even if sampling fails.
+                        try:
+                            load = f'{os.getloadavg()[0]:.1f}'
+                        except OSError:
+                            load = 'unknown'
+                        print(f'[ios_run] pid={child.pid} elapsed={stopping - started:.1f}s '
+                              f'first_test_seen={first_test_seen} host_load={load}', flush=True)
+                        diagnostics = start_diagnostics(simulator, child.pid)
+                    else:
+                        threading.Thread(target=sample_simulator_apps, args=(simulator, child.pid)).start()
 
         # Reading a line directly can block forever when XCTest or an inherited
         # output pipe hangs. Poll both the pipe and the process instead.
@@ -167,10 +243,8 @@ def run(command, *,
             selector.register(child.stdout, selectors.EVENT_READ)
             while True:
                 now = time.monotonic()
-                if selector.select(timeout=.1):
-                    chunk = os.read(child.stdout.fileno(), 65536)
-                    if not chunk:
-                        break
+                chunk = os.read(child.stdout.fileno(), 65536) if selector.select(timeout=.1) else None
+                if chunk:
                     last_output = now
                     decoded = decoder.decode(chunk)
                     print(decoded, end='', flush=True)
@@ -189,12 +263,21 @@ def run(command, *,
                             first_test_seen = True
                             active_case = begin[1]
                             case_started = now
-                        if end:
+                        elif CASE_PREFIX.match(line):
                             first_test_seen = True
+                        if end:
                             active_case = None
                             if fail_fast and end[2] == 'failed':
                                 stop('Stopping after the first failed test: ' + line)
-                elif child.poll() is not None:
+                    # Xcode can stop mid-line, before the name or verdict.
+                    # Even a partial test case rules out a startup retry.
+                    if CASE_PREFIX.match(buffered):
+                        first_test_seen = True
+                elif chunk == b'' or child.poll() is not None:
+                    # Only the wrapper may signal a retry. wait() caches the
+                    # child's exit status for the final classification below.
+                    if stopping is None and child.wait(timeout=shutdown_timeout) == NEVER_STARTED:
+                        return 1
                     break
                 if stopping is not None:
                     if now - stopping >= shutdown_timeout:
@@ -212,8 +295,10 @@ def run(command, *,
                             daemon=True,
                         ).start()
                     if launching and now - started >= launch_timeout:
+                        never_started = True
                         stop(f'xcodebuild did not start testing within {launch_timeout:g}s. See the raw log above.')
                     elif not first_test_seen and not launching and now - testing_started >= startup_timeout:
+                        never_started = True
                         stop(f'XCTest did not start a test within {startup_timeout:g}s of "Testing started". '
                              'See the raw log above.')
                     elif active_case and now - case_started >= test_timeout:
@@ -224,19 +309,21 @@ def run(command, *,
                         phase = 'pre-Testing-started' if testing_started is None else 'post-Testing-started'
                         print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed, {phase})', flush=True)
                         last_notice = now
-        return 1 if stopping is not None else child.wait(timeout=shutdown_timeout)
+        if stopping is not None:
+            # A test that began while the command was being stopped still counts.
+            return NEVER_STARTED if never_started and not first_test_seen else 1
+        status = child.wait(timeout=shutdown_timeout)
+        return NEVER_STARTED if status == CANNOT_RUN and not first_test_seen else status
     finally:
         try:
             if child is not None:
                 try:
                     signal_command(child, signal.SIGTERM)
-                    try:
-                        child.wait(timeout=shutdown_timeout)
-                    except subprocess.TimeoutExpired:
-                        signal_command(child, signal.SIGKILL)
-                        child.wait(timeout=5)
+                    wait_for_exit(child, timeout=shutdown_timeout, kill_timeout=5)
                 finally:
                     child.stdout.close()
+                    if diagnostics is not None:
+                        finish_diagnostics(diagnostics)
         finally:
             if simulator and not keep_simulator_booted:
                 # A process-signal failure must not skip our device's cleanup.
@@ -246,6 +333,9 @@ def run(command, *,
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--sample-simulator':
+        sample_simulator_apps(sys.argv[2], int(sys.argv[3]))
+        raise SystemExit(0)
     if len(sys.argv) < 2:
         raise SystemExit('Provide a command to run')
     try:

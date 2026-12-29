@@ -110,12 +110,15 @@ class Tag {
 
     val keyNote: Note?
         get() {
-            if (writtenKey == null) return null
-            val noteName: String = writtenKey!!.uppercase(Locale.ENGLISH).replace("MAJOR", "")
-                    .replace("MINOR", "").replace(":", "").trim { it <= ' ' }
-            var acc = Accidental.Natural
-            if (noteName.length > 1) acc = if (noteName[1] == '#') Accidental.Sharp else Accidental.Flat
-            return Note.findNote("" + noteName[0], acc, 4)
+            val key = writtenKey?.trim()?.uppercase(Locale.ROOT) ?: return null
+            val (prefix, name, symbol, suffix) = WRITTEN_KEY.matchEntire(key)?.destructured ?: return null
+            if (prefix.isNotEmpty() && suffix.isNotEmpty()) return null
+            val accidental = when (symbol) {
+                "#", "♯" -> Accidental.Sharp
+                "B", "♭" -> Accidental.Flat
+                else -> Accidental.Natural
+            }
+            return Note.findNote(name, accidental, 4)
         }
 
     val tagUri: String
@@ -196,10 +199,9 @@ class Tag {
     fun rate(rating: Int): Task<Boolean> {
         return Task.callInBackground {
             val url = URL(String.format(RATING_URI_STRING, id, rating))
-            val `is` = url.openStream()
-            val br = BufferedReader(InputStreamReader(`is`))
-            val value = br.readLine()
-            value.trim { it <= ' ' }.lowercase() == "ok"
+            url.openStream().bufferedReader().use { reader ->
+                reader.readLine()?.trim().equals("ok", ignoreCase = true)
+            }
         }
     }
 
@@ -209,6 +211,9 @@ class Tag {
 
     companion object {
         const val CURRENT_APP_VERSION = 2
+        // The mode can precede or follow the note, as in "Major:Bb" and "D: Major".
+        private val WRITTEN_KEY =
+            Regex("""(?:(MAJOR|MINOR)(?:\s*:\s*|\s+))?([A-G])([B#♭♯]?)(?:\s*(?::\s*)?(MAJOR|MINOR))?\s*:?""")
         private val TagCache = SparseArray<SoftReference<Tag>?>()
         private val CacheWriteLock = Any()
         private const val API_URI_STRING = "https://www.barbershoptags.com/api.php?client=TagMaster&"

@@ -134,6 +134,7 @@
             DPRemoteLocation *location = result.lastObject;
             location.uri = [NSURL URLWithString:data];
             [result removeLastObject];
+            if (!location.uri || ![result.lastObject isKindOfClass:DPTag.class]) return;
             DPTag *tag = result.lastObject;
             if ([elementName isEqualToString:@"SheetMusic"]) {
                 tag.sheetMusicUri = location;
@@ -178,6 +179,9 @@
                 video.posted = [dayNameDateFormatter dateFromString:data];
             }
         }
+    } else if ([result.lastObject isKindOfClass:DPRemoteLocation.class]) {
+        // A typed location without text still pushed a placeholder in didStartElement.
+        [result removeLastObject];
     } else if ([elementName isEqualToString:@"video"]) {
         DPVideo *video = result.lastObject;
         [result removeLastObject];
