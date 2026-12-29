@@ -44,6 +44,37 @@ class TagTracksAndKeyNoteTest {
     }
 
     @Test
+    fun missingOrMalformedKeysHaveNoPlayableNote() {
+        val tag = Tag()
+        for (value in listOf("", "   ", ":", "Major", " Minor: ", "H", "Bad data", "C???", "C::", "A B", "Major: C Minor")) {
+            tag.writtenKey = value
+            assertNull(value, tag.keyNote)
+        }
+    }
+
+    @Test
+    fun modeMayComeBeforeOrAfterTheKey() {
+        val tag = Tag()
+        for ((value, plain) in listOf("Major:Bb" to "Bb", "Minor: F#" to "F#", "Major Bb" to "Bb", "D: Major" to "D")) {
+            tag.writtenKey = plain
+            val expected = requireNotNull(tag.keyNote)
+            tag.writtenKey = value
+            assertEquals(value, expected, tag.keyNote)
+        }
+    }
+
+    @Test
+    fun unicodeAccidentalsMatchTheirAsciiSpellings() {
+        val tag = Tag()
+        for ((value, ascii) in listOf(" F♯ Minor: " to "F#", "B♭: major" to "Bb")) {
+            tag.writtenKey = ascii
+            val expected = requireNotNull(tag.keyNote)
+            tag.writtenKey = value
+            assertEquals(value, expected, tag.keyNote)
+        }
+    }
+
+    @Test
     fun tracks_returns_only_non_null_uris_in_expected_order() {
         val tag = Tag()
 

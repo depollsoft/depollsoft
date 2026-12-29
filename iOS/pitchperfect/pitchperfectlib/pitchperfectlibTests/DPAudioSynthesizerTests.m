@@ -60,18 +60,6 @@
 
 #pragma mark - Start Tests
 
-- (void)testStartCreatesAudioUnit {
-    // Test that start initializes the audio unit and begins playback
-    DPAudioSynthesizer *synth = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
-    XCTAssertNotNil(synth, @"Synthesizer should be created");
-    
-    // Call start - in simulator/test context with stubs, this should not crash
-    [synth start];
-    
-    // Clean up
-    [synth stop];
-}
-
 - (void)testStartTwiceIsIdempotent {
     // Test that calling start twice doesn't cause issues
     DPAudioSynthesizer *synth = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
@@ -96,16 +84,6 @@
 }
 
 #pragma mark - Stop Tests
-
-- (void)testStopDisposesAudioUnit {
-    // Test that stop properly stops playback
-    DPAudioSynthesizer *synth = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
-    
-    [synth start];
-    [synth stop];
-    
-    // Synthesizer should have stopped without crash
-}
 
 - (void)testStopTwiceIsIdempotent {
     // Test that calling stop twice doesn't cause issues
@@ -216,14 +194,6 @@
 }
 
 #pragma mark - Musical Note Frequency Tests
-
-- (void)testA4FrequencyStandard {
-    // Test standard A4 = 440 Hz
-    DPAudioSynthesizer *synth = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
-    XCTAssertNotNil(synth);
-    [synth start];
-    [synth stop];
-}
 
 - (void)testMiddleCFrequency {
     // Test middle C (C4) ≈ 261.63 Hz

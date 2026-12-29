@@ -139,9 +139,13 @@ class SongEditorState(
         // the list holds now, or the change would land on a detached song and never be stored.
         val current = editing?.let { song -> list.songs.firstOrNull { it.id == song.id } }
         if (current != null) {
+            val previousName = current.name
+            val previousKey = current.key
             current.name = name
             current.key = key
-            list.notifyOfChange()
+            // StateField keeps the old key on equal assignments, even when stored fields
+            // like numAccidentals differ. Check which instance the song actually kept.
+            if (current.name != previousName || current.key !== previousKey) list.notifyOfChange()
         } else {
             list.addSong(
                 PitchedSong().also {

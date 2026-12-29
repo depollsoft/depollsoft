@@ -1,6 +1,11 @@
 package depollsoft.pitchperfect
 
+import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.SetOptions
 import depollsoft.lib.activity.RichApplication
+import depollsoft.lib.json.JsonSerializer
+import depollsoft.lib.toMap
 import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.lib.Key
 import depollsoft.pitchperfect.lib.Note
@@ -14,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -40,6 +46,7 @@ class SongsModelSetListsTest {
 
     @After
     fun tearDown() {
+        model.detachFromFirestore()
         val default = SongList(SongsModel.DEFAULT_ID)
         default.name = "Default"
         model.songLists = mapOf(SongsModel.DEFAULT_ID to default)
@@ -188,6 +195,80 @@ class SongsModelSetListsTest {
         model.renameList(id, "Sunday show")
         assertTrue(model.songLists.containsKey(id))
         assertEquals("Sunday show", model.displayName(id))
+    }
+
+    // ==================== Persistence ====================
+
+    /** Count map writes directly, since observers can coalesce multiple updates. */
+    private fun <T> withLocalWrites(expected: Int, edit: () -> T): T =
+        Mockito.mockStatic(Preferences::class.java, Mockito.CALLS_REAL_METHODS).use { preferences ->
+            val result = edit()
+            preferences.verify(
+                { Preferences.set(Mockito.eq("depollsoft.pitchperfect.SongLists"), Mockito.anyMap<String, SongList>()) },
+                Mockito.times(expected),
+            )
+            result
+        }
+
+    @Test
+    fun localEditsStoreTheMapOncePerChange() {
+        val id = withLocalWrites(1) { model.createList("Saturday show") }
+        withLocalWrites(1) { model.renameList(id, "Sunday show") }
+        withLocalWrites(0) { model.renameList(id, " Sunday  show ") }
+        model.songLists.getValue(id).addSong(song("Blue Skies"))
+        withLocalWrites(1) { model.duplicateList(id) }
+    }
+
+    @Test
+    fun aBlankNameStillPersistsANewList() {
+        val documents = attachDocuments()
+        val id = withLocalWrites(1) { model.createList("  ") }
+        assertEquals("", model.songLists.getValue(id).name)
+        assertEquals(id, model.displayName(id))
+        val document = documents.getValue(id)
+        Mockito.verify(document).set(mapOf("name" to "", "songs" to emptyList<Any>(), "order" to 0L), SetOptions.merge())
+        Mockito.verifyNoMoreInteractions(document)
+    }
+
+    /** Give each id its own document so a write to the source cannot pass for a copy. */
+    private fun attachDocuments(): Map<String, DocumentReference> {
+        val user = Mockito.mock(DocumentReference::class.java)
+        val collection = Mockito.mock(CollectionReference::class.java)
+        val documents = mutableMapOf<String, DocumentReference>()
+        Mockito.`when`(user.collection("songLists")).thenReturn(collection)
+        Mockito.`when`(collection.document(Mockito.anyString())).thenAnswer {
+            documents.getOrPut(it.getArgument(0)) { Mockito.mock(DocumentReference::class.java) }
+        }
+        model.attachToFirestore(user, "owner", store = false)
+        return documents
+    }
+
+    @Test
+    fun creatingAndRenamingSendOneMergeEachAndNoOpRenamesSendNone() {
+        val documents = attachDocuments()
+        val id = model.createList(" Saturday   show ")
+        val document = documents.getValue(id)
+        val fields = mapOf("name" to "Saturday show", "songs" to emptyList<Any>(), "order" to 0L)
+        Mockito.verify(document).set(fields, SetOptions.merge())
+
+        model.renameList(id, " Sunday   show ")
+        Mockito.verify(document).set(fields + ("name" to "Sunday show"), SetOptions.merge())
+        model.renameList(id, "Sunday show")
+        Mockito.verifyNoMoreInteractions(document)
+    }
+
+    @Test
+    fun duplicatingSendsOnlyTheCompleteCopy() {
+        model.defaultSongList.addSongs(listOf(song("Blue Skies"), song("Shenandoah", 3)))
+        val documents = attachDocuments()
+        val id = model.duplicateList(SongsModel.DEFAULT_ID)!!
+        val document = documents.getValue(id)
+        val songs = model.songLists.getValue(id).songs.map { JsonSerializer.serialize(it).toMap() }
+        assertEquals(2, songs.size)
+        val fields = mapOf("name" to "My Songs copy", "songs" to songs, "order" to 0L)
+        Mockito.verify(document).set(fields, SetOptions.merge())
+        Mockito.verifyNoMoreInteractions(document)
+        Mockito.verifyNoInteractions(documents.getValue(SongsModel.DEFAULT_ID))
     }
 
     // ==================== Ordering ====================

@@ -55,6 +55,14 @@ class TagDetailActivityScreenTest : ComposeScreenTest() {
     }
 
     @Test
+    fun malformedKeyDoesNotExposeAnUnplayableButton() {
+        fixture.writtenKey = "Major:"
+        detail()
+        assertFalse(exists("playKeyNoteButton"))
+        assertEquals(fixture.title, text("toolbarTitle"))
+    }
+
+    @Test
     fun everyPageIsReachedFromItsTab() {
         val activity = detail()
         page(1)
@@ -147,12 +155,45 @@ class TagDetailActivityScreenTest : ComposeScreenTest() {
         detail()
         customAction("chip:$key", string(R.string.list_chip_remove, "Afterglow set"))
         assertEquals(listOf(1, 2), ListModel(key).ids.toList())
+        val beforeUndo = ListModel(key).snapshot()
         compose
             .onAllNodes(hasText(string(R.string.list_undo)))
             .onFirst()
             .performSemanticsAction(SemanticsActions.OnClick)
         idle()
         assertEquals(listOf(1, fixture.id, 2), ListModel(key).ids.toList())
+        assertEquals(beforeUndo.revision + 1, ListModel(key).snapshot().revision)
+    }
+
+    @Test
+    fun undoAfterDeletingTheListCannotBringItBackUnderItsSlug() {
+        val key = TagLists.create("Afterglow set")
+        ListModel(key).add(fixture.id)
+        detail()
+        customAction("chip:$key", string(R.string.list_chip_remove, "Afterglow set"))
+        TagLists.delete(key)
+        idle()
+        compose.onAllNodes(hasText(string(R.string.list_undo))).onFirst()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        idle()
+        assertFalse(key in ListModel.storedKeys())
+        TagLists.resetForTest()
+        assertFalse(key in TagLists.allKeys())
+    }
+
+    @Test
+    fun undoCannotInsertThePreviousAccountsFavorite() {
+        val key = TagLists.FAVORITE
+        ListModel(key).add(fixture.id)
+        detail()
+        customAction("chip:$key", string(R.string.list_chip_remove, TagLists.displayName(app, key)))
+        ListModel.forgetLocalLists()
+        ListModel(key).add(9)
+        idle()
+        compose.onAllNodes(hasText(string(R.string.list_undo))).onFirst()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        idle()
+        assertEquals(listOf(9), ListModel(key).ids.toList())
     }
 
     @Test

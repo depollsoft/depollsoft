@@ -67,6 +67,7 @@ import depollsoft.compose.ViewAlign
 import depollsoft.compose.drawPlatform
 import depollsoft.compose.rememberDrawable
 import depollsoft.lib.util.ContentCache
+import depollsoft.pitchperfect.lib.Note
 import depollsoft.tagmaster.ListModel
 import depollsoft.tagmaster.MeActivity
 import depollsoft.tagmaster.R
@@ -139,7 +140,7 @@ fun SummaryPage(
             Modifier.padding(top = 8.dp),
             facts = {
                 DetailPairs(summaryFacts(tag, requests, canRate), summary = true)
-                if (tag.writtenKey.isPresent()) {
+                tag.keyNote?.let { note ->
                     Column(Modifier.fillMaxWidth()) {
                         Text(
                             stringResource(R.string.Key),
@@ -149,7 +150,7 @@ fun SummaryPage(
                             style = TagMasterType.labelLarge,
                             color = colors.text,
                         )
-                        KeyNoteButton(tag)
+                        KeyNoteButton(tag, note)
                     }
                 }
                 if (tag.sheetMusicUri.isPresent()) {
@@ -354,11 +355,10 @@ private fun textPair(
  * filled in the accent while the note sounds.
  */
 @Composable
-private fun KeyNoteButton(tag: Tag) {
+private fun KeyNoteButton(tag: Tag, note: Note) {
     val colors = TagMasterTheme.colors
     val player = rememberNotePlayer { TagMasterAnalytics.keyNotePlayed(TagMasterAnalytics.SOURCE_TAG) }
-    val note = tag.keyNote
-    val playing = note?.isPlaying == true
+    val playing = note.isPlaying
     val shape = RoundedCornerShape(8.dp)
     // The button's state drawable: outlined, filled with the accent while activated.
     val background = rememberDrawable(R.drawable.key_button_background)
@@ -380,7 +380,7 @@ private fun KeyNoteButton(tag: Tag) {
                 drawPlatform(background, 0, 0, size.width.toInt(), size.height.toInt())
                 if (highlight) drawOutline(shape.createOutline(size, layoutDirection, this), colors.controlHighlight)
             }.clip(shape)
-            .notePress(player, { tag.keyNote }, description = noteDescription(note), view = LocalView.current, interactionSource = interactions)
+            .notePress(player, { note }, description = noteDescription(note), view = LocalView.current, interactionSource = interactions)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("playKeyNoteButton"),
         contentAlignment = ViewAlign.Center,
@@ -532,17 +532,8 @@ private fun removeFromList(
     undo: String,
     snackbars: Snackbars,
 ) {
-    val model = ListModel(key)
-    val index = model.ids.indexOf(tagId)
-    if (index < 0) return
-    model.remove(tagId)
-    snackbars.show(message, undo) {
-        val current = ListModel(key)
-        if (current.contains(tagId)) return@show
-        // ListModel has no insert-at, so the tag goes back on the end and then home.
-        current.add(tagId)
-        if (index < current.ids.size) current.move(tagId, index)
-    }
+    val restore = ListModel(key).removeWithUndo(tagId) ?: return
+    snackbars.show(message, undo, onAction = restore)
 }
 
 private fun loadSheetMusic(
@@ -551,7 +542,7 @@ private fun loadSheetMusic(
     requests: SummaryRequests,
     snackbars: Snackbars,
 ) {
-    if (requests.sheetMusicLoading) return
+    if (!requests.active || requests.sheetMusicLoading) return
     val location = tag.sheetMusicUri ?: return
     val type = location.type ?: return
     val uri = location.uri ?: return
@@ -609,14 +600,15 @@ private fun submitRating(
     snackbars: Snackbars,
     context: Context,
 ) {
-    if (requests.ratingSubmitting || requests.rated || RatingsModel.isRated(tag.id)) return
+    if (!requests.active || requests.ratingSubmitting || requests.rated || RatingsModel.isRated(tag.id)) return
     requests.ratingSubmitting = true
     tag.rate(rating).continueWith({ task ->
         // Persist a successful submission even if the user has left this screen.
-        if (!task.isFaulted && !task.isCancelled) RatingsModel.addRating(tag.id)
+        val accepted = !task.isFaulted && !task.isCancelled && task.result == true
+        if (accepted) RatingsModel.addRating(tag.id)
         if (!requests.active) return@continueWith null
         requests.ratingSubmitting = false
-        if (task.isFaulted || task.isCancelled) {
+        if (!accepted) {
             snackbars.show(context.getString(R.string.detail_rating_failed), context.getString(R.string.detail_retry)) {
                 submitRating(tag, rating, requests, snackbars, context)
             }

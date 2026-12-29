@@ -259,6 +259,15 @@ final class TagDetailBehaviorTests: TMBehaviorTestCase {
         }
     }
 
+    func testTheSummaryHidesAnUnplayableKeyButKeepsSheetMusic() {
+        let tag = seedCachedTag()
+        tag.writtenKey = "B?"
+        tag.cache()
+        _ = mountDetail()
+        spinUntil("the summary offers Sheet Music") { self.driver().exists(label: "Sheet Music") }
+        XCTAssertFalse(driver().exists(id: "summary.key"))
+    }
+
     /// Sheet Music, Rate and the key share one height, as the UIKit summary's
     /// branded buttons and pitch button did.
     func testTheSummaryButtonsShareOneHeight() throws {

@@ -89,6 +89,21 @@ extension TMBehaviorTestCase {
         return UIDriver(window)
     }
 
+    /// A List can still be building the seeded row after the first layout.
+    func activateTagRow(_ id: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let driver = UIDriver(window)
+        var row: NSObject?
+        spinUntil("the row for tag \(id)", file: file, line: line) {
+            row = driver.elements(labelPrefix: "Tag \(id).").first {
+                $0.accessibilityLabel?.contains("Tag ID \(id).") == true
+            }
+            return row != nil
+        }
+        guard let row else { return }
+        XCTAssertTrue(row.accessibilityActivate(), file: file, line: line)
+        ScreenCatalog.flush(window)
+    }
+
     /// Spins until SwiftUI has presented an alert over the window, and returns it.
     func presentedAlert(file: StaticString = #filePath, line: UInt = #line) -> UIAlertController? {
         var alert: UIAlertController?

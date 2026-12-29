@@ -330,6 +330,16 @@ final class FoldedPitchPipeTests: PitchPerfectTestCase {
                 let cells = classic ? min(model.notes.count, ClassicGeometry.cellCount) : model.notes.count
                 let labels = (0..<cells).map { model.spokenName(at: $0) }
                     + (classic ? [] : ["Octave range C to C", "Octave range F to F"])
+                if classic {
+                    // SwiftUI animates each cell to its slot after the model has
+                    // changed posture. Wait for the whole accessible grid to land.
+                    settle {
+                        labels.allSatisfy { label in
+                            guard let frame = app.ui.element(label: label)?.accessibilityFrame else { return false }
+                            return !frame.isEmpty && !frame.intersects(fold)
+                        }
+                    }
+                }
                 for label in labels {
                     let element = try XCTUnwrap(app.ui.element(label: label), label)
                     let frame = element.accessibilityFrame

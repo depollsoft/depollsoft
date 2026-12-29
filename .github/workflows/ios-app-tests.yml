@@ -36,6 +36,11 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
+      # Reserve 2m for shutdown, 3m for verification, 2m for coverage
+      # and 1m for diagnostics. Setup and any retry share the rest.
+      - name: Set native test deadline
+        working-directory: .
+        run: echo "IOS_NATIVE_DEADLINE=$(( $(date +%s) + (45 - 8) * 60 ))" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -194,6 +199,8 @@ jobs:
 
       - name: Prepare iOS Simulator
         id: build_simulator
+        env:
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
         run: |
           if [ "${{ steps.sim_key.outcome }}" = success ]; then
             python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
@@ -271,8 +278,8 @@ jobs:
             echo "::endgroup::"
           done
 
-      # Shut down / delete the simulator right after tests finish so its
-      # background daemons don't compete with xcresulttool and xccov on 3-core VMs.
+      # Stop the simulator before reporting. Disposable VMs need no delete
+      # round trip to a potentially unresponsive CoreSimulator service.
       - name: Clean up iOS Simulator
         if: always() && steps.build_simulator.outputs.udid != ''
         timeout-minutes: 2
@@ -280,28 +287,25 @@ jobs:
           SIMULATOR_UDID: ${{ steps.build_simulator.outputs.udid }}
           SIMULATOR_CREATED: ${{ steps.build_simulator.outputs.created }}
         run: |
-          if [ "$SIMULATOR_CREATED" = true ]; then
+          if [ "$SIMULATOR_CREATED" = true ] && [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then
             python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
           else
             python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
           fi
 
       - name: Verify actual XCTest results
+        timeout-minutes: 3
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
         run: |
           read -ra suites <<< "$IOS_SUITES"
           python3 ../scripts/ci/ios_test_results.py "${suites[@]}"
 
       - name: Export suite coverage
+        timeout-minutes: 2
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
         run: |
-          for suite in $IOS_SUITES; do
-            if [ -d "$suite-results.xcresult" ]; then
-              xcrun xccov view --report --json "$suite-results.xcresult" > "$suite-coverage.json"
-              python3 ../scripts/ci/ios_test_results.py --format-coverage \
-                "$suite-coverage.json" "$suite-coverage.txt"
-            fi
-          done
+          read -ra suites <<< "$IOS_SUITES"
+          python3 ../scripts/ci/ios_test_results.py --export-coverage "${suites[@]}"
 
       - name: Upload test summaries and diagnostics
         if: always() && !inputs.extended-ui && steps.run_suites.outcome != 'skipped'
@@ -383,6 +387,11 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
+      # Reserve 2m for shutdown, 3m for verification, 2m for coverage
+      # and 1m for diagnostics. Setup and any retry share the rest.
+      - name: Set native test deadline
+        working-directory: .
+        run: echo "IOS_NATIVE_DEADLINE=$(( $(date +%s) + (25 - 8) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -412,6 +421,9 @@ jobs:
           key: sim-template-v1-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.sim_key.outputs.runtime_build }}-${{ steps.sim_key.outputs.device_type }}
       - name: Prepare iOS Simulator
         id: simulator
+        env:
+          IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          IOS_SIMULATOR_KEEP_SERVICES: com.apple.chronod
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then
             python3 ../scripts/ci/ios_simulator.py --template-dir "$HOME/.cache/depollsoft-sim-template"
@@ -422,6 +434,8 @@ jobs:
         env:
           SIMULATOR_DESTINATION: ${{ steps.simulator.outputs.destination }}
           IOS_SIMULATOR_QUIET_DAEMONS: 'true'
+          # The UI suites press Pitch Perfect's Home Screen widget.
+          IOS_SIMULATOR_KEEP_SERVICES: com.apple.chronod
         run: |
           set -o pipefail
           for suite in $IOS_SUITES; do
@@ -437,26 +451,23 @@ jobs:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
           SIMULATOR_CREATED: ${{ steps.simulator.outputs.created }}
         run: |
-          if [ "$SIMULATOR_CREATED" = true ]; then
+          if [ "$SIMULATOR_CREATED" = true ] && [ "$RUNNER_ENVIRONMENT" != github-hosted ]; then
             python3 ../scripts/ci/ios_simulator.py --delete "$SIMULATOR_UDID"
           else
             python3 ../scripts/ci/ios_simulator.py --shutdown "$SIMULATOR_UDID"
           fi
       - name: Verify actual XCTest results
+        timeout-minutes: 3
         if: always()
         run: |
           read -ra suites <<< "$IOS_SUITES"
           python3 ../scripts/ci/ios_test_results.py "${suites[@]}"
       - name: Export suite coverage
+        timeout-minutes: 2
         if: always()
         run: |
-          for suite in $IOS_SUITES; do
-            if [ -d "$suite-results.xcresult" ]; then
-              xcrun xccov view --report --json "$suite-results.xcresult" > "$suite-coverage.json"
-              python3 ../scripts/ci/ios_test_results.py --format-coverage \
-                "$suite-coverage.json" "$suite-coverage.txt"
-            fi
-          done
+          read -ra suites <<< "$IOS_SUITES"
+          python3 ../scripts/ci/ios_test_results.py --export-coverage "${suites[@]}"
       - name: Upload test summaries and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
