@@ -115,7 +115,7 @@ class SimulatorCleanupTests(unittest.TestCase):
                 second_udid = dict(line.split('=', 1) for line in out2.read_text().splitlines())['udid']
                 self.assertNotEqual(first_udid, second_udid)
                 self.assertTrue((registry / f'{first_udid}.json').is_file())
-                with patch('ios_simulator.shutdown') as stop:
+                with patch.dict('os.environ', {'GITHUB_ACTIONS': ''}), patch('ios_simulator.shutdown') as stop:
                     cli(['--shutdown', first_udid])
                 stop.assert_called_once_with(first_udid)
                 self.assertFalse((registry / f'{first_udid}.json').is_file())
@@ -203,12 +203,14 @@ class SimulatorCleanupTests(unittest.TestCase):
             self.assertIn('created=true\n', output.read_text())
 
     def test_cli_supports_reuse_existing_shutdown_and_delete(self):
-        with patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
+        with patch.dict('os.environ', {'GITHUB_ACTIONS': ''}), \
+                patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
             cli(['--shutdown', 'reused-udid'])
             stop.assert_called_once_with('reused-udid')
             remove.assert_not_called()
 
-        with patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
+        with patch.dict('os.environ', {'GITHUB_ACTIONS': ''}), \
+                patch('ios_simulator.shutdown') as stop, patch('ios_simulator.delete') as remove:
             cli(['--delete', 'owned-udid'])
             remove.assert_called_once_with('owned-udid')
             stop.assert_not_called()
@@ -241,15 +243,33 @@ class SimulatorCleanupTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-3:], ['bootstatus', 'owned-device', '-b'])
         self.assertEqual(run.call_args.kwargs['timeout'], 600)
 
-    def test_boot_quiets_background_daemons_when_opted_in_without_failing(self):
+    def test_boot_turns_off_background_services_before_starting_when_opted_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'com.apple.CoreSimulator.SimDevice.owned-device/disabled.plist'
+            path.parent.mkdir()
+            path.write_bytes(plistlib.dumps({'com.example.kept': True}))
+
+            def bootstatus(*_args, **_kwargs):
+                disabled = plistlib.loads(path.read_bytes())
+                self.assertIs(disabled['com.apple.suggestd'], True)
+                self.assertIs(disabled['com.example.kept'], True)
+                self.assertIs(disabled['com.apple.chronod'], False)
+                return subprocess.CompletedProcess(['simctl'], 0, 'Finished', '')
+
+            with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': 'true',
+                                           'IOS_SIMULATOR_KEEP_SERVICES': 'com.apple.chronod'}), \
+                    patch('ios_simulator.SIMULATOR_LAUNCHD_ROOT', Path(directory)), \
+                    patch('ios_simulator.subprocess.run', side_effect=bootstatus) as run:
+                boot('owned-device')
+            self.assertEqual(run.call_count, 1)
+
+    def test_boot_continues_when_background_services_cannot_be_turned_off(self):
         with patch.dict('os.environ', {'IOS_SIMULATOR_QUIET_DAEMONS': 'true'}), \
-                patch('ios_simulator.subprocess.run', side_effect=[
-                    subprocess.CompletedProcess(['simctl'], 0, 'Finished', ''),
-                    subprocess.TimeoutExpired('simctl spawn', 15),
-                ]) as run:
+                patch('ios_simulator.SIMULATOR_LAUNCHD_ROOT', Path('/missing/folder')), \
+                patch('ios_simulator.subprocess.run', return_value=subprocess.CompletedProcess(
+                    ['simctl'], 0, 'Finished', '')) as run:
             boot('owned-device')
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[1].args[0][1:4], ['simctl', 'spawn', 'owned-device'])
+        self.assertEqual(run.call_count, 1)
 
     def test_migration_diagnostic_does_not_override_successful_exit(self):
         result = subprocess.CompletedProcess(['simctl'], 0,
