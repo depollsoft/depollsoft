@@ -68,6 +68,7 @@ class SongsModel private constructor() {
 
     private var userDoc: DocumentReference? = null
     private val attachment = AuthAttachmentState()
+    private var listenerGeneration = 0L
 
     // MARK: - Tracking
 
@@ -220,25 +221,23 @@ class SongsModel private constructor() {
 
     /** Puts a deleted list back, songs, order and id intact, here and on the server. */
     fun restoreList(list: SongList) {
-        if (list.id == DEFAULT_ID || songLists.containsKey(list.id)) return
+        if (list.id == DEFAULT_ID || songLists.containsKey(list.id) || !list.belongsTo(userDoc)) return
         list.undelete()
-        userDoc?.let { list.setParent(it) }
-        songLists = songLists + (list.id to list)
         list.storeValue()
         listsChanged.changed()
     }
 
     /** Rewrites `order` densely over every custom list, [ids] first, and stores each one once. */
     fun reorderLists(ids: List<String>) {
+        val lists = songLists
         val custom = orderedLists.filter { it.id != DEFAULT_ID }
         val sequence =
-            (ids.mapNotNull { songLists[it] }.filter { it.id != DEFAULT_ID } + custom)
+            (ids.mapNotNull { lists[it] }.filter { it.id != DEFAULT_ID } + custom)
                 .distinctBy { it.id }
-        sequence.forEachIndexed { index, list ->
-            list.order = index.toLong()
-            list.storeValue()
-        }
-        listsChanged.changed()
+        if (sequence.isEmpty()) return
+        sequence.forEachIndexed { index, list -> list.storeOrder(index.toLong()) }
+        // The write-through preference serializes the full map, including the new positions.
+        songLists = lists
     }
 
     /**
@@ -349,7 +348,7 @@ class SongsModel private constructor() {
         store: Boolean,
         remoteWins: Boolean = !store,
     ) {
-        if (attachment.isConnectedTo(uid, allListeners.isNotEmpty())) {
+        if (this.userDoc == userDoc && attachment.isConnectedTo(uid, allListeners.isNotEmpty())) {
             if (store) {
                 pruneOnServerSnapshot = false
                 storeAll()
@@ -363,6 +362,8 @@ class SongsModel private constructor() {
         songLists.values.forEach { it.setParent(userDoc) }
         if (store) {
             storeAll()
+        } else {
+            defaultSongList.resumeHomeEdits()
         }
         listenForSongLists(uid)
     }
@@ -382,45 +383,50 @@ class SongsModel private constructor() {
     }
 
     private fun listenForSongLists(userId: String) {
+        val generation = listenerGeneration
         val listener =
             // Metadata changes are included so the moment the server confirms the cached view
             // is reported even when no document changed: that confirmation is what settles a
             // sign-in (see `pruneOnServerSnapshot`).
             userDoc?.collection("songLists")?.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                if (error != null || Firebase.auth.currentUser?.uid != userId) {
+                if (listenerGeneration != generation || error != null || Firebase.auth.currentUser?.uid != userId) {
                     return@addSnapshotListener
                 }
                 val changes = snapshot?.documentChanges ?: return@addSnapshotListener
+                // A seed can be acknowledged without a data change, even in a batch
+                // that edits another list. Only refresh the home rollback state.
+                if (changes.none { it.document.id == DEFAULT_ID }) {
+                    val ack = snapshot.getDocumentChanges(MetadataChanges.INCLUDE).firstOrNull {
+                        it.type == DocumentChange.Type.MODIFIED && it.document.id == DEFAULT_ID
+                    }
+                    if (ack != null) songLists[DEFAULT_ID]?.restore(ack.document, metadataOnly = true)
+                }
                 if (changes.isEmpty() && !(pruneOnServerSnapshot && !snapshot.metadata.isFromCache)) {
                     return@addSnapshotListener
                 }
                 val startedAt = SystemClock.elapsedRealtime()
                 var updatedLists = songLists
-                var mapChanged = false
+                var persist = changes.isNotEmpty()
 
                 changes.forEach { change ->
                     val id = change.document.id
                     when (change.type) {
-                        DocumentChange.Type.ADDED -> {
+                        DocumentChange.Type.ADDED, DocumentChange.Type.MODIFIED -> {
                             val existing = updatedLists[id]
                             if (existing != null) {
                                 existing.restore(change.document)
-                            } else {
+                            } else if (change.type == DocumentChange.Type.ADDED) {
                                 updatedLists = updatedLists + (id to SongList(change.document))
-                                mapChanged = true
                             }
                         }
 
-                        DocumentChange.Type.MODIFIED -> {
-                            updatedLists[id]?.restore(change.document)
-                        }
-
                         DocumentChange.Type.REMOVED -> {
-                            // Flagged first: an editor still holding the list would otherwise
-                            // store it back and recreate the document the other device deleted.
-                            updatedLists[id]?.discardLocally()
-                            updatedLists = updatedLists - id
-                            mapChanged = true
+                            if (id == DEFAULT_ID) {
+                                updatedLists = replaceMissingHome(updatedLists)
+                            } else {
+                                updatedLists[id]?.discardLocally()
+                                updatedLists = updatedLists - id
+                            }
                         }
                     }
                 }
@@ -430,37 +436,59 @@ class SongsModel private constructor() {
                 if (pruneOnServerSnapshot && snapshot.metadata.isFromCache.not()) {
                     pruneOnServerSnapshot = false
                     val remoteIds = snapshot.documents.map { it.id }.toSet()
+                    if (DEFAULT_ID !in remoteIds) {
+                        updatedLists = replaceMissingHome(updatedLists)
+                        persist = true
+                    }
                     val pruned = localListsAfterRemoteWins(updatedLists, remoteIds)
                     if (pruned.size != updatedLists.size) {
                         updatedLists = pruned
-                        mapChanged = true
-                        if (storedCurrentListId !in pruned) storedCurrentListId = DEFAULT_ID
+                        persist = true
                     }
                 }
-                // Persist the map once per snapshot, not once per added/removed
-                // document. This avoids quadratic JSON serialization at login.
-                if (mapChanged) songLists = updatedLists
-                // A rename or a reorder from another device changes no key, so the map assignment
-                // above does not fire; the selector and the manage screen still have to re-render.
-                listsChanged.changed()
+                // Restoring an existing object mutates it in place. Serialize those edits too,
+                // once per snapshot, without sending any of them back to Firestore.
+                if (persist) {
+                    songLists = updatedLists
+                    if (storedCurrentListId !in updatedLists) storedCurrentListId = DEFAULT_ID
+                }
                 PerformanceDiagnostics.logDuration(
                     "Firestore song snapshot applied",
                     startedAt,
-                    "changes=${changes.size}; lists=${updatedLists.size}; mapChanged=$mapChanged",
+                    "changes=${changes.size}; lists=${updatedLists.size}; persist=$persist",
                 )
             }
         if (listener != null) allListeners.add(listener)
     }
 
+    internal fun replaceMissingHome(lists: Map<String, SongList>): Map<String, SongList> {
+        val previous = lists[DEFAULT_ID]
+        if (previous?.hasPendingHomeEdits() == true) {
+            previous.restore(null)
+            return lists
+        }
+        previous?.discardLocally()
+        val home = newDefaultList()
+        home.setParent(userDoc)
+        // A confirmed removal, unlike ordinary attachment, supplies a known rollback value.
+        home.restore(null)
+        return lists + (DEFAULT_ID to home)
+    }
+
     fun detachFromFirestore() {
+        // A callback already queued for this account can outlive its registration.
+        listenerGeneration++
         allListeners.forEach { it.remove() }
         allListeners.clear()
+        songLists.values.forEach { it.setParent(null) }
         userDoc = null
         pruneOnServerSnapshot = false
         attachment.clear()
     }
 
     fun storeAll() {
+        // An explicit account seed replaces all fields, including any earlier pending edits.
+        userDoc?.let { defaultSongList.setParent(it) }
         songLists.values.forEach {
             it.storeValue()
         }
@@ -489,6 +517,12 @@ class SongsModel private constructor() {
         fun get(): SongsModel = instance
     }
 
+    private fun newDefaultList() = SongList().apply {
+        // Name assignment only persists after the id is set.
+        name = LEGACY_DEFAULT_NAME
+        id = DEFAULT_ID
+    }
+
     init {
         val serializedSongs = Preferences.get<StateList<PitchedSong>>(OLD_SONGS_KEY)
         if (serializedSongs != null) {
@@ -498,10 +532,8 @@ class SongsModel private constructor() {
             songLists = songLists + (DEFAULT_ID to list)
             Preferences.set(OLD_SONGS_KEY, null)
         }
-        if (songLists.isEmpty()) {
-            val list = SongList(DEFAULT_ID)
-            list.name = LEGACY_DEFAULT_NAME
-            songLists = songLists + (DEFAULT_ID to list)
+        if (DEFAULT_ID !in songLists) {
+            songLists = songLists + (DEFAULT_ID to newDefaultList())
         }
     }
 }

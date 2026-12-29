@@ -3,7 +3,6 @@ package depollsoft.pitchperfect
 import androidx.compose.ui.text.input.TextFieldValue
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.SetOptions
 import depollsoft.lib.json.JsonSerializer
 import depollsoft.lib.toMap
 import depollsoft.lib.util.Preferences
@@ -20,8 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.ArgumentMatchers.any
-import org.mockito.ArgumentMatchers.anyMap
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -58,7 +55,7 @@ class SongModelsTest {
     }
 
     private fun writes(): Int =
-        Mockito.mockingDetails(document).invocations.count { it.method.name == "set" }
+        Mockito.mockingDetails(document).invocations.count { it.method.name == "set" || it.method.name == "update" }
 
     // ==================== Storing ====================
 
@@ -83,7 +80,7 @@ class SongModelsTest {
         assertEquals(6, writes())
         list.removeSong(blue)
         assertEquals(7, writes())
-        Mockito.verify(document, Mockito.atLeastOnce()).set(anyMap<String, Any>(), any(SetOptions::class.java))
+        Mockito.verify(document).update(mapOf("name" to "Saturday show"))
         assertTrue("storing keeps the list in the saved map", SongsModel.get().songLists.containsKey("list-1"))
     }
 

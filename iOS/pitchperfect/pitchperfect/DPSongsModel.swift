@@ -12,6 +12,7 @@
 //
 
 import Foundation
+import os
 import FirebaseAuth
 import FirebaseFirestore
 
@@ -59,6 +60,7 @@ public struct DPAddableSongs {
 
     private var userDoc: DocumentReference?
     private var allListeners: [ListenerRegistration] = []
+    private var listenerGeneration = 0
     /// Raised while a Firestore snapshot is being applied, so nothing written
     /// by the restore path travels back to the server it just came from.
     private var applyingSnapshot = false
@@ -132,6 +134,14 @@ public struct DPAddableSongs {
     /// dropped, exactly as the account's default list has always replaced the
     /// local one.
     public func attachToFirestore(userDoc: DocumentReference, store: Bool, remoteWins: Bool) {
+        if self.userDoc == userDoc, !allListeners.isEmpty {
+            if store {
+                pruneOnServerSnapshot = false
+                storeAll()
+            }
+            return
+        }
+        if self.userDoc != nil { detachFromFirestore() }
         self.userDoc = userDoc
         pruneOnServerSnapshot = remoteWins && !store
         for (_, list) in self.songLists {
@@ -139,6 +149,8 @@ public struct DPAddableSongs {
         }
         if store {
             self.storeAll()
+        } else {
+            defaultSongList.homeEdits?.flush()
         }
         listenForSongLists()
     }
@@ -162,42 +174,52 @@ public struct DPAddableSongs {
 
     private func listenForSongLists() {
         guard let userDoc else { return }
+        let generation = listenerGeneration
         // Metadata changes are included so the moment the server confirms the
         // cached view is reported even when no document changed: that
         // confirmation is what settles a sign-in (see `pruneOnServerSnapshot`).
-        allListeners.append(userDoc.collection("songLists").addSnapshotListener(includeMetadataChanges: true) { (snapshot, error) in
-            if error != nil {
-                return
+        allListeners.append(userDoc.collection("songLists").addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
+            guard let self, self.listenerGeneration == generation, let snapshot, error == nil else { return }
+            let changes = snapshot.documentChanges
+            // A seed can be acknowledged without a data change, even in a batch
+            // that edits another list. Only refresh the home rollback state.
+            if !changes.contains(where: { $0.document.documentID == Self.defaultListId }),
+               let ack = snapshot.documentChanges(includeMetadataChanges: true).first(where: {
+                   $0.type == .modified && $0.document.documentID == Self.defaultListId
+               }) {
+                self.songLists[Self.defaultListId]?.restore(snapshot: ack.document, metadataOnly: true)
             }
-            let settlesSignIn = self.pruneOnServerSnapshot && snapshot.map { !$0.metadata.isFromCache } == true
-            if (snapshot?.documentChanges.isEmpty ?? true) && !settlesSignIn {
+            let settlesSignIn = self.pruneOnServerSnapshot && !snapshot.metadata.isFromCache
+            if changes.isEmpty && !settlesSignIn {
                 return
             }
             self.applyingSnapshot = true
-            for change in snapshot!.documentChanges {
+            for change in changes {
+                let id = change.document.documentID
                 switch change.type {
-                case .added:
-                    if self.songLists[change.document.documentID] != nil {
-                        self.songLists[change.document.documentID]?.restore(snapshot: change.document)
-                    } else {
-                        let restored = DPSongList(snapshot: change.document)
-                        self.songLists[change.document.documentID] = restored
+                case .added, .modified:
+                    if let list = self.songLists[id] {
+                        list.restore(snapshot: change.document)
+                    } else if change.type == .added {
+                        self.songLists[id] = DPSongList(snapshot: change.document)
                     }
-                case .modified:
-                    self.songLists[change.document.documentID]?.restore(snapshot: change.document)
                 case .removed:
-                    // Flagged first: an editor still holding the list would otherwise
-                    // store it back and recreate the document the other device deleted.
-                    self.songLists[change.document.documentID]?.discardLocally()
-                    self.removeSongList(forKey: change.document.documentID)
+                    if id == Self.defaultListId {
+                        self.replaceMissingHome()
+                    } else {
+                        self.songLists[id]?.discardLocally()
+                        self.removeSongList(forKey: id)
+                    }
                 }
             }
             // The first server-confirmed snapshot of a sign-in settles which lists
             // exist here. A cached (possibly empty) snapshot must not: it says
             // nothing about the account.
-            if self.pruneOnServerSnapshot, let snapshot, !snapshot.metadata.isFromCache {
+            if settlesSignIn {
                 self.pruneOnServerSnapshot = false
-                self.applyRemoteWins(remoteIds: Set(snapshot.documents.map(\.documentID)))
+                let ids = Set(snapshot.documents.map(\.documentID))
+                if !ids.contains(Self.defaultListId) { self.replaceMissingHome() }
+                self.applyRemoteWins(remoteIds: ids)
             }
             // A list deleted above is gone from `songLists`, so this only
             // rewrites what survived — locally, never back to the server.
@@ -207,13 +229,30 @@ public struct DPAddableSongs {
         })
     }
 
+    func replaceMissingHome() {
+        let previous = songLists[Self.defaultListId]
+        if let previous, previous.homeEdits?.pending.isEmpty == false {
+            previous.restore(snapshot: nil)
+            return
+        }
+        previous?.discardLocally()
+        let home = DPSongList(id: Self.defaultListId, name: "Default")
+        home.setParent(userRef: userDoc)
+        // A confirmed removal, unlike ordinary attachment, supplies a known rollback value.
+        home.homeEdits?.confirmed = ["name": home.name, "songs": []]
+        songLists[Self.defaultListId] = home
+    }
+
     @objc public func detachFromFirestore() {
+        // Invalidate callbacks already queued, even if the same document is reattached.
+        listenerGeneration += 1
         userDoc = nil
         pruneOnServerSnapshot = false
         for listener in allListeners {
             listener.remove()
         }
         allListeners = []
+        for list in songLists.values { list.setParent(userRef: nil) }
     }
 
     @objc public func removeSongList(forKey: String) {
@@ -246,8 +285,10 @@ public struct DPAddableSongs {
     }
 
     @objc public func storeAll() {
+        // An explicit account seed supersedes pending updates. Snapshot writes are local only.
+        if !applyingSnapshot, let userDoc { defaultSongList.setParent(userRef: userDoc) }
         for songList in self.songLists {
-            songList.value.store(remote: !applyingSnapshot)
+            songList.value.store(remote: applyingSnapshot ? .localOnly : .create)
         }
     }
 
@@ -375,7 +416,7 @@ public struct DPAddableSongs {
         let name = DPSongsModel.normalizeName(raw)
         guard validateName(name, excluding: list.id) == nil else { return false }
         list.name = name
-        list.storeValue()
+        list.store(remote: .name)
         postChanged()
         return true
     }
@@ -414,7 +455,7 @@ public struct DPAddableSongs {
         for (index, id) in sequence.enumerated() {
             guard let list = songLists[id] else { continue }
             list.order = index
-            list.storeValue()
+            list.store(remote: .order)
         }
         postChanged()
         return !sequence.isEmpty
@@ -474,7 +515,7 @@ public struct DPAddableSongs {
             list.setParent(userRef: userDoc)
         }
         songLists[list.id] = list
-        list.storeValue()
+        list.store(remote: .create)
         return list
     }
 
@@ -512,7 +553,8 @@ public struct DPAddableSongs {
 }
 
 @objc public class DPSongList: NSObject {
-    private var reference: DocumentReference?;
+    private var reference: DocumentReference?
+    fileprivate var homeEdits: HomeEdits?
 
     init(id: String) {
         self.id = id
@@ -561,15 +603,28 @@ public struct DPAddableSongs {
         }
     }
 
-    func restore(snapshot: DocumentSnapshot) {
-
-        self.name = snapshot.get("name") as? String ?? self.id
-        self.order = (snapshot.get("order") as? NSNumber)?.intValue
-
-        let serializedSongs = snapshot.get("songs") as? [[AnyHashable: Any]] ?? []
-        self.songs = serializedSongs.compactMap {
-            DPJsonSerializer.deserializeDictionary($0) as? DPPitchedSong
+    /// A missing home snapshot has neutral defaults for fields this owner hasn't edited.
+    func restore(snapshot: DocumentSnapshot?, metadataOnly: Bool = false) {
+        let remoteName = snapshot?.get("name") as? String ?? (snapshot == nil ? "Default" : id)
+        let remoteSongs = snapshot?.get("songs") as? [[AnyHashable: Any]] ?? []
+        if snapshot?.metadata.hasPendingWrites != true {
+            homeEdits?.confirmed = ["name": remoteName, "songs": remoteSongs]
         }
+        if metadataOnly { return }
+        name = homeEdits?.pending["name"] as? String ?? remoteName
+        order = (snapshot?.get("order") as? NSNumber)?.intValue
+        restoreSongs(homeEdits?.pending["songs"] as? [[AnyHashable: Any]] ?? remoteSongs)
+    }
+
+    private func restoreSongs(_ serialized: [[AnyHashable: Any]]) {
+        songs = serialized.compactMap { DPJsonSerializer.deserializeDictionary($0) as? DPPitchedSong }
+    }
+
+    private func restoreRejected(_ fields: [String: Any]) {
+        guard !isDeleted else { return }
+        if let restored = fields["name"] as? String { name = restored }
+        if let restored = fields["songs"] as? [[AnyHashable: Any]] { restoreSongs(restored) }
+        store(remote: .localOnly)
     }
 
     @objc public func addSong(_ song: DPPitchedSong) {
@@ -601,8 +656,16 @@ public struct DPAddableSongs {
         NotificationCenter.default.post(name: .songsChanged, object: self)
     }
 
-    func setParent(userRef: DocumentReference) {
-        self.reference = userRef.collection("songLists").document(self.id)
+    func setParent(userRef: DocumentReference?) {
+        homeEdits?.clear()
+        self.reference = userRef?.collection("songLists").document(self.id)
+        if id == DPSongsModel.defaultListId, let userRef, let reference {
+            homeEdits = HomeEdits(document: reference, owner: userRef.path) { [weak self] fields in
+                self?.restoreRejected(fields)
+            }
+        } else {
+            homeEdits = nil
+        }
     }
 
     /// Set once the list has been deleted. A stale holder — an editor still open
@@ -620,13 +683,16 @@ public struct DPAddableSongs {
     /// Drops the list from this device without touching the server: it was never there.
     func discardLocally() {
         isDeleted = true
+        setParent(userRef: nil)
     }
 
     @objc public func storeValue() {
-        store(remote: true)
+        store(remote: .songs)
     }
 
-    func store(remote: Bool) {
+    fileprivate enum Change: String { case localOnly, create, name, order, songs }
+
+    fileprivate func store(remote change: Change) {
         guard !isDeleted else { return }
         var dict: [String: Any] = UserDefaults.standard.dictionary(forKey: DPSongsModel.songListsKey) ?? [:]
         let serializedSongs = self.songs.map { DPJsonSerializer.serialize($0) }
@@ -636,8 +702,133 @@ public struct DPAddableSongs {
         }
         dict[self.id] = value
         UserDefaults.standard.setValue(dict, forKey: DPSongsModel.songListsKey)
-        guard remote else { return }
-        self.reference?.setData(value, merge: true)
+        guard change != .localOnly, let reference else { return }
+        if change == .create {
+            reference.setData(value, merge: true)
+            return
+        }
+
+        // An update preserves independent edits and cannot revive a deleted custom list.
+        guard let field = value[change.rawValue] else { return }
+        let patch = [change.rawValue: field]
+        if let homeEdits {
+            homeEdits.enqueue(patch)
+        } else {
+            reference.updateData(patch)
+        }
+    }
+}
+
+/// Unlike custom lists, My Songs must work even when its document is missing. Keep
+/// one write in flight and retain only the owner's unconfirmed fields between launches.
+/// Replacing the attachment releases this queue and invalidates its weak callbacks.
+final class HomeEdits {
+    private let document: DocumentReference
+    private let key: String
+    private var busy = false
+    private var retryDelay: TimeInterval = 1
+    private(set) var pending: [String: Any]
+    // A local Firestore echo is not a rollback target. Keep this state scoped to the attachment.
+    private var confirmationVersion = 0
+    var confirmed: [String: Any] = [:] {
+        didSet { confirmationVersion += 1 }
+    }
+    private let onRejected: ([String: Any]) -> Void
+
+    init(document: DocumentReference, owner: String, onRejected: @escaping ([String: Any]) -> Void) {
+        self.document = document
+        self.onRejected = onRejected
+        key = "depollsoft.pitchperfect.PendingHome.\(owner)"
+        pending = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+    }
+
+    func clear() {
+        // Explicit disconnect and seeding discard the old queue. A process exit
+        // doesn't call clear, so the same owner can resume after a restart.
+        if !pending.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    func enqueue(_ patch: [String: Any]) {
+        pending.merge(patch) { _, latest in latest }
+        save()
+        flush()
+    }
+
+    private func save() {
+        UserDefaults.standard.set(pending.isEmpty ? nil : pending, forKey: key)
+    }
+
+    func flush() {
+        guard !busy, !pending.isEmpty else { return }
+        busy = true
+        let sent = pending
+        document.updateData(sent) { [weak self] error in
+            guard let self else { return }
+            guard let failure = error as NSError?, failure.domain == FirestoreErrorDomain,
+                  failure.code == FirestoreErrorCode.notFound.rawValue else {
+                self.finish(sent, error: error)
+                return
+            }
+
+            // Recheck atomically. Another device could have created the document meanwhile.
+            // Missing fields must use neutral defaults, never the previous owner's values.
+            let document = self.document
+            let latest = self.pending
+            let empty: [String: Any] = ["name": "Default", "songs": []]
+            let initial = empty.merging(latest) { _, edit in edit }
+            let version = self.confirmationVersion
+            // Firestore can retry this block on a worker. Only hand its last successful
+            // read back to the main queue, even if the subsequent write was denied.
+            let observed = OSAllocatedUnfairLock(initialState: Optional<DocumentSnapshot>.none)
+            document.firestore.runTransaction({ transaction, failure -> Any? in
+                do {
+                    let snapshot = try transaction.getDocument(document)
+                    observed.withLock { $0 = snapshot }
+                    if snapshot.exists {
+                        transaction.updateData(latest, forDocument: document)
+                    } else {
+                        transaction.setData(initial, forDocument: document)
+                    }
+                } catch let error as NSError {
+                    failure?.pointee = error
+                }
+                return nil
+            }, completion: { [weak self] _, error in
+                guard let self else { return }
+                if self.confirmationVersion == version, let snapshot = observed.withLock({ $0 }) {
+                    self.confirmed = empty.merging(snapshot.data() ?? [:]) { _, remote in remote }
+                }
+                self.finish(latest, error: error)
+            })
+        }
+    }
+
+    private func finish(_ sent: [String: Any], error: Error?) {
+        if let error = error as NSError?, error.domain == FirestoreErrorDomain,
+           let code = FirestoreErrorCode.Code(rawValue: error.code) {
+            switch code {
+            case .aborted, .deadlineExceeded, .unavailable, .resourceExhausted, .internal, .unknown, .cancelled:
+                DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
+                    self?.busy = false
+                    self?.flush()
+                }
+                retryDelay = min(retryDelay * 2, 60)
+                return
+            default: break
+            }
+        }
+        retryDelay = 1
+        pending = pending.filter { (sent[$0.key] as? NSObject)?.isEqual($0.value) != true }
+        save()
+        if error == nil {
+            // A newer edit can be queued before this write's server snapshot arrives.
+            confirmed.merge(sent) { _, accepted in accepted }
+        } else {
+            let rollback = confirmed.filter { sent[$0.key] != nil && pending[$0.key] == nil }
+            if !rollback.isEmpty { onRejected(rollback) }
+        }
+        busy = false
+        flush()
     }
 }
 

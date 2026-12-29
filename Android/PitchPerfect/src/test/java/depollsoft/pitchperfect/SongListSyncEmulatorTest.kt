@@ -10,8 +10,11 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.MetadataChanges
 import depollsoft.lib.activity.RichApplication
 import depollsoft.lib.json.JsonSerializer
+import depollsoft.lib.state.SnapshotNotifications
+import depollsoft.lib.state.watchState
 import depollsoft.lib.toMap
 import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.lib.Key
@@ -159,7 +162,7 @@ class SongListSyncEmulatorTest {
         val showId = model.createList("Saturday show")
         model.songLists[showId]!!.addSong(song("Blue Skies"))
 
-        var documents = awaitRemote("the new list to reach the server") { showId in it }
+        var documents = awaitRemote("the new list to reach the server") { songNames(it[showId].orEmpty()) == listOf("Blue Skies") }
         assertEquals("Saturday show", documents[showId]!!["name"])
         assertEquals(0L, documents[showId]!!["order"])
         assertEquals(listOf("Blue Skies"), songNames(documents[showId]!!))
@@ -221,6 +224,269 @@ class SongListSyncEmulatorTest {
         // `order` is ignored for `default` and is never written for it, so an older app version
         // that stores only {name, songs} keeps working.
         assertNull(default["order"])
+    }
+
+    @Test
+    fun independentEditsSurviveAnOfflineRenameReorderAndSongEdit() {
+        val first = model.createList("First")
+        val second = model.createList("Second")
+        awaitRemote("both lists to exist") { first in it && second in it }
+        val store = localStore!!
+        await(store.disableNetwork())
+        try {
+            await(remoteLists.document(first).update("songs", listOf(serializedSong("Remote"))))
+            await(remoteLists.document(second).update("name", "Remote name"))
+            model.renameList(first, "Renamed")
+            model.reorderLists(listOf(second, first))
+            model.songLists.getValue(second).addSong(song("Local"))
+        } finally {
+            await(store.enableNetwork())
+        }
+        await(store.waitForPendingWrites())
+        val docs = remoteLists()
+        assertEquals(listOf("Remote"), songNames(docs.getValue(first)))
+        assertEquals("Renamed", docs.getValue(first)["name"])
+        assertEquals(1L, docs.getValue(first)["order"])
+        assertEquals("Remote name", docs.getValue(second)["name"])
+        assertEquals(listOf("Local"), songNames(docs.getValue(second)))
+        assertEquals(0L, docs.getValue(second)["order"])
+    }
+
+    @Test
+    fun staleEditsCannotRecreateADeletedList() {
+        val id = model.createList("Going away")
+        awaitRemote("the list to exist") { id in it }
+        val store = localStore!!
+        await(store.disableNetwork())
+        try {
+            await(remoteLists.document(id).delete())
+            model.renameList(id, "Stale")
+            model.reorderLists(listOf(id))
+            model.songLists.getValue(id).addSong(song("Late"))
+        } finally {
+            await(store.enableNetwork())
+        }
+        await(store.waitForPendingWrites())
+        assertFalse(id in remoteLists())
+        pumpUntil("the deletion to reach the local model") { id !in model.songLists }
+    }
+
+    @Test
+    fun aDeletedDefaultIsReplacedLocallyUntilItIsEdited() {
+        val other = model.createList("Keep me")
+        val original = model.defaultSongList
+        original.addSong(song("Old"))
+        awaitRemote("the custom and populated default lists") {
+            other in it && songNames(it[SongsModel.DEFAULT_ID].orEmpty()) == listOf("Old")
+        }
+        await(remoteLists.document(SongsModel.DEFAULT_ID).delete())
+        pumpUntil("the old default to be discarded") { original.isDeleted }
+        assertEquals(SongsModel.DEFAULT_ID, model.currentList.id)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+        assertEquals("Keep me", model.displayName(other))
+        original.addSong(song("Stale"))
+        await(localStore!!.waitForPendingWrites())
+        assertFalse(SongsModel.DEFAULT_ID in remoteLists())
+
+        model.defaultSongList.addSong(song("New"))
+        val restored = awaitRemote("the edited home list to be complete") { SongsModel.DEFAULT_ID in it }
+        assertEquals("Default", restored.getValue(SongsModel.DEFAULT_ID)["name"])
+        assertEquals(listOf("New"), songNames(restored.getValue(SongsModel.DEFAULT_ID)))
+    }
+
+    @Test
+    fun rapidSignOutCannotReplayAnAcknowledgedEditOverAnotherDevicesNewerSong() {
+        val store = localStore!!
+        val home = model.defaultSongList
+        home.addSong(song("First"))
+        model.detachFromFirestore() // The completion is still enqueued on the main looper.
+        await(store.waitForPendingWrites())
+        val remote = remoteLists.document(SongsModel.DEFAULT_ID)
+        await(remote.update("songs", listOf(serializedSong("Newer"))))
+        model.attachToFirestore(store.document("users/$uid"), uid, store = false)
+        await(store.waitForPendingWrites())
+        assertEquals(listOf("Newer"), songNames(remoteLists().getValue(SongsModel.DEFAULT_ID)))
+        pumpUntil("newest song to reach the local list") { model.defaultSongList.songs.firstOrNull()?.name == "Newer" }
+    }
+
+    @Test
+    fun explicitAccountSeedSupersedesAnOldQueue() {
+        val owner = localStore!!.document("users/$uid")
+        val key = "depollsoft.pitchperfect.PendingHome.users/$uid"
+        model.detachFromFirestore()
+        Preferences.set(key, """{"name":"Stale"}""")
+        model.defaultSongList.name = "Explicit"
+        model.attachToFirestore(owner, uid, store = true)
+        await(localStore!!.waitForPendingWrites())
+        assertEquals("Explicit", remoteLists().getValue(SongsModel.DEFAULT_ID)["name"])
+        assertNull(Preferences.get<String?>(key))
+    }
+
+    @Test
+    fun metadataOnlySeedAcknowledgementEnablesRollbackWithoutRepublishingTheList() {
+        val store = localStore!!
+        val owner = store.document("users/$uid")
+        model.detachFromFirestore()
+        await(store.disableNetwork())
+        val home = model.defaultSongList
+        home.name = "Seed"
+        model.attachToFirestore(owner, uid, store = true)
+        // Keep the real seed listener, but send the next edit to a denied emulator path.
+        val denied = store.document("denied/fixture")
+        home.setParent(denied)
+
+        var sawPending = false
+        var acknowledged = false
+        val listener = owner.collection("songLists").addSnapshotListener(MetadataChanges.INCLUDE) { snap, _ ->
+            val seed = snap?.getDocumentChanges(MetadataChanges.INCLUDE)?.firstOrNull {
+                it.document.getString("name") == "Seed"
+            } ?: return@addSnapshotListener
+            if (seed.document.metadata.hasPendingWrites()) sawPending = true
+            else if (sawPending && snap.documentChanges.isEmpty()) acknowledged = true
+        }
+        try {
+            pumpUntil("the pending seed") { sawPending }
+            SnapshotNotifications.flush()
+            var changes = 0
+            val watch = watchState(read = {
+                model.trackLists()
+                Preferences.get<Any>("depollsoft.pitchperfect.SongLists")
+            }) { changes++ }
+            try {
+                await(store.enableNetwork())
+                pumpUntil("a metadata-only acknowledgement") { acknowledged }
+                SnapshotNotifications.flush()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals("no list notification or preference rewrite", 0, changes)
+            } finally {
+                watch.stop()
+            }
+        } finally {
+            listener.remove()
+        }
+
+        model.renameList(SongsModel.DEFAULT_ID, "Rejected")
+        pumpUntil("the rejected edit to clear") { !home.hasPendingHomeEdits() }
+        assertEquals("Seed", home.name)
+    }
+
+    @Test
+    fun firstRenameAfterSigningInWithNoHomeDocumentCreatesACompleteOne() {
+        model.detachFromFirestore()
+        await(remoteLists.document(SongsModel.DEFAULT_ID).delete())
+        val local = model.createList("Unsynced")
+        model.attachToFirestore(localStore!!.document("users/$uid"), uid, store = false)
+        pumpUntil("the first server snapshot") { local !in model.songLists }
+        assertFalse(SongsModel.DEFAULT_ID in remoteLists())
+
+        model.renameList(SongsModel.DEFAULT_ID, "Home")
+        val home = awaitRemote("a complete renamed home list") { it[SongsModel.DEFAULT_ID]?.get("name") == "Home" }
+        assertEquals(emptyList<Any>(), home.getValue(SongsModel.DEFAULT_ID)["songs"])
+    }
+
+    @Test
+    fun existingOwnerWithoutMySongsGetsNoPreviousOwnersSongsOrName() {
+        model.detachFromFirestore()
+        val old = model.defaultSongList
+        old.name = "Private"
+        old.addSong(song("Private"))
+        val other = localStore!!.document("users/$uid/profiles/other")
+        val local = model.createList("Unsynced")
+        model.attachToFirestore(other, uid, store = false)
+        pumpUntil("the new owner's first server snapshot") { local !in model.songLists }
+        assertTrue(old.isDeleted)
+        assertEquals("Default", model.defaultSongList.name)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+        model.renameList(SongsModel.DEFAULT_ID, "Home")
+        val home = other.collection("songLists").document(SongsModel.DEFAULT_ID)
+        pumpUntil("the new owner's home document") { await(home.get()).exists() }
+        assertEquals(emptyList<Any>(), await(home.get()).get("songs"))
+        await(home.delete())
+    }
+
+    @Test
+    fun aHomeDocumentRecreatedElsewhereKeepsItsSongsDuringAnOfflineRename() {
+        val original = model.defaultSongList
+        val home = remoteLists.document(SongsModel.DEFAULT_ID)
+        await(home.delete())
+        pumpUntil("the default to be removed") { original.isDeleted }
+        val store = localStore!!
+        await(store.disableNetwork())
+        try {
+            await(home.set(mapOf("name" to "Default", "songs" to listOf(serializedSong("New elsewhere")))))
+            model.renameList(SongsModel.DEFAULT_ID, "Updated name")
+        } finally {
+            await(store.enableNetwork())
+        }
+        await(store.waitForPendingWrites())
+        val doc = remoteLists().getValue(SongsModel.DEFAULT_ID)
+        assertEquals("Updated name", doc["name"])
+        assertEquals(listOf("New elsewhere"), songNames(doc))
+    }
+
+    @Test
+    fun offlineHomeEditsKeepTheNewestNameAndSongsAfterReconnect() = exerciseOfflineHomeEdits(reopen = false)
+
+    @Test
+    fun missingHomeKeepsOfflineWritesWhenTheModelIsReopened() = exerciseOfflineHomeEdits(reopen = true)
+
+    private fun exerciseOfflineHomeEdits(reopen: Boolean) {
+        val original = model.defaultSongList
+        await(remoteLists.document(SongsModel.DEFAULT_ID).delete())
+        pumpUntil("the original home to be discarded") { original.isDeleted }
+        val store = localStore!!
+        val pendingKey = "depollsoft.pitchperfect.PendingHome.users/$uid"
+        PitchPerfectApplication.registerStorageAliases()
+        Preferences.setTestMode(false)
+        try {
+            await(store.disableNetwork())
+            try {
+                val home = model.defaultSongList
+                home.name = "First"
+                home.addSong(song("A"))
+                home.name = "Second"
+                home.addSong(song("B"))
+                if (reopen) {
+                    // A process exit doesn't run sign-out. Preserve its on-disk queue across
+                    // teardown, then recreate every list and reconnect as the same owner.
+                    val onDisk = requireNotNull(Preferences.get<String?>(pendingKey))
+                    resetLists()
+                    Preferences.set(pendingKey, onDisk)
+                }
+                // A repeated attachment for this owner must also preserve the in-flight edit.
+                model.attachToFirestore(store.document("users/$uid"), uid, store = false)
+            } finally {
+                await(store.enableNetwork())
+            }
+            pumpUntil("the pending edits to be acknowledged") { Preferences.get<String?>(pendingKey) == null }
+            val doc = remoteLists().getValue(SongsModel.DEFAULT_ID)
+            assertEquals("Second", doc["name"])
+            assertEquals(listOf("A", "B"), songNames(doc))
+            pumpUntil("the home list to reload") { model.defaultSongList.songs.size == 2 }
+        } finally {
+            Preferences.setTestMode(true)
+        }
+    }
+
+    @Test
+    fun anExistingListChangedRemotelySurvivesReadingTheSerializedPreference() {
+        // In test mode Preferences retains the same mutable list, masking a missing disk write.
+        PitchPerfectApplication.registerStorageAliases()
+        Preferences.setTestMode(false)
+        try {
+            val id = model.createList("Before")
+            awaitRemote("the new list to exist") { id in it }
+            await(remoteLists.document(id).update(
+                mapOf("name" to "After", "order" to 7L, "songs" to listOf(serializedSong("Remote"))),
+            ))
+            pumpUntil("the existing list to update in memory") { model.songLists[id]?.name == "After" }
+            val saved = Preferences.get<Map<String, SongList>>("depollsoft.pitchperfect.SongLists").getValue(id)
+            assertEquals("After", saved.name)
+            assertEquals(7L, saved.order)
+            assertEquals(listOf("Remote"), saved.songs.map { it.name })
+        } finally {
+            Preferences.setTestMode(true)
+        }
     }
 
     // ==================== Remote changes ====================

@@ -1,8 +1,19 @@
 package depollsoft.pitchperfect
 
+import android.os.Looper
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.EventListener
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.SnapshotMetadata
+import com.google.firebase.firestore.Transaction
 import depollsoft.lib.activity.RichApplication
 import depollsoft.lib.json.JsonSerializer
 import depollsoft.lib.toMap
@@ -21,6 +32,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.TimeUnit
 import org.robolectric.annotation.Config
 
 /**
@@ -235,6 +248,7 @@ class SongsModelSetListsTest {
         val user = Mockito.mock(DocumentReference::class.java)
         val collection = Mockito.mock(CollectionReference::class.java)
         val documents = mutableMapOf<String, DocumentReference>()
+        Mockito.`when`(user.path).thenReturn("users/owner")
         Mockito.`when`(user.collection("songLists")).thenReturn(collection)
         Mockito.`when`(collection.document(Mockito.anyString())).thenAnswer {
             documents.getOrPut(it.getArgument(0)) { Mockito.mock(DocumentReference::class.java) }
@@ -244,7 +258,7 @@ class SongsModelSetListsTest {
     }
 
     @Test
-    fun creatingAndRenamingSendOneMergeEachAndNoOpRenamesSendNone() {
+    fun createStoresTheWholeListAndRenameUpdatesOnlyItsName() {
         val documents = attachDocuments()
         val id = model.createList(" Saturday   show ")
         val document = documents.getValue(id)
@@ -252,9 +266,361 @@ class SongsModelSetListsTest {
         Mockito.verify(document).set(fields, SetOptions.merge())
 
         model.renameList(id, " Sunday   show ")
-        Mockito.verify(document).set(fields + ("name" to "Sunday show"), SetOptions.merge())
+        Mockito.verify(document).update(mapOf("name" to "Sunday show"))
         model.renameList(id, "Sunday show")
         Mockito.verifyNoMoreInteractions(document)
+    }
+
+    @Test
+    fun reorderUpdatesOnlyPositionEvenIfAnotherDeviceHasChangedTheSongs() {
+        val documents = attachDocuments()
+        val first = model.createList("First")
+        val second = model.createList("Second")
+        val a = documents.getValue(first)
+        val b = documents.getValue(second)
+        Mockito.clearInvocations(a, b)
+
+        withLocalWrites(1) { model.reorderLists(listOf(second, first)) }
+
+        Mockito.verify(a).update("order", 1L)
+        Mockito.verify(b).update("order", 0L)
+        Mockito.verifyNoMoreInteractions(a, b)
+    }
+
+    @Test
+    fun detachSeversOldReferencesIncludingAnOutstandingUndo() {
+        val documents = attachDocuments()
+        val id = model.createList("Local")
+        val removed = model.createList("Removed")
+        val deleted = model.songLists.getValue(removed)
+        model.deleteList(removed)
+        val previous = documents.values.toTypedArray()
+        Mockito.clearInvocations(*previous)
+
+        model.detachFromFirestore()
+        model.renameList(id, "Offline")
+        model.defaultSongList.addSong(song("One"))
+        model.restoreList(deleted)
+        Mockito.verifyNoInteractions(*previous)
+
+        val rebound = attachDocuments()
+        model.renameList(id, "Reattached")
+        Mockito.verify(rebound.getValue(id)).update(mapOf("name" to "Reattached"))
+        Mockito.verifyNoInteractions(*previous)
+    }
+
+    @Test
+    fun undoCannotUploadListsFromAnotherAccount() {
+        attachDocuments()
+        val id = model.createList("Private list")
+        val list = model.songLists.getValue(id)
+        model.deleteList(id)
+        model.detachFromFirestore()
+        val next = attachDocuments()
+        model.restoreList(list)
+        assertFalse(model.songLists.containsKey(id))
+        next[id]?.let { Mockito.verifyNoInteractions(it) }
+    }
+
+    @Test
+    fun rejectedHomeFieldDoesNotHideTheNextRemoteValueOrDiscardANewerEdit() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        val first = TaskCompletionSource<Void>()
+        Mockito.doReturn(first.task, Tasks.forResult<Void>(null)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Rejected"
+        model.defaultSongList.name = "Newer"
+        first.setException(failure)
+        shadowOf(Looper.getMainLooper()).idle()
+        Mockito.verify(doc).update(mapOf("name" to "Newer"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+
+        Mockito.doReturn(Tasks.forException<Void>(failure)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Rejected again"
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+        assertNull(Preferences.get<String?>("depollsoft.pitchperfect.PendingHome.users/owner"))
+        Mockito.verify(doc).update(mapOf("name" to "Rejected again"))
+    }
+
+    private fun homeSnapshot(name: String, title: String, echo: Boolean = false): DocumentSnapshot {
+        val snapshot = Mockito.mock(DocumentSnapshot::class.java)
+        val metadata = Mockito.mock(SnapshotMetadata::class.java)
+        Mockito.`when`(snapshot.metadata).thenReturn(metadata)
+        Mockito.`when`(snapshot.exists()).thenReturn(true)
+        Mockito.`when`(metadata.hasPendingWrites()).thenReturn(echo)
+        Mockito.`when`(snapshot.getString("name")).thenReturn(name)
+        val songs = listOf(JsonSerializer.serialize(song(title)).toMap())
+        Mockito.`when`(snapshot.get("songs", Any::class.java)).thenReturn(songs)
+        Mockito.`when`(snapshot.data).thenReturn(mapOf("name" to name, "songs" to songs))
+        return snapshot
+    }
+
+    @Test
+    fun deniedRenameRestoresTheLatestServerNameOnScreenAndDiskWithoutEchoing() {
+        PitchPerfectApplication.registerStorageAliases()
+        Preferences.setTestMode(false)
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val result = TaskCompletionSource<Void>()
+        Mockito.doReturn(result.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Denied"
+        home.restore(homeSnapshot("Older", "Old"))
+        home.restore(homeSnapshot("Newest", "Keep"))
+        home.restore(homeSnapshot("Denied", "Keep", echo = true))
+        model.songLists = model.songLists // Persist the overlaid snapshot, as the listener does.
+        assertEquals("Denied", home.name)
+        val retained = home.songs.single()
+
+        result.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Newest", home.name)
+        assertTrue(retained === home.songs.single())
+        val saved = Preferences.get<Map<String, SongList>>("depollsoft.pitchperfect.SongLists").getValue(SongsModel.DEFAULT_ID)
+        assertEquals("Newest", saved.name)
+        assertEquals("Keep", saved.songs.single().name)
+        Mockito.verify(doc).update(mapOf("name" to "Denied"))
+        Mockito.verifyNoMoreInteractions(doc)
+    }
+
+    @Test
+    fun deniedSongEditHonorsMissingHomeAndLeavesANewerRenamePending() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val result = TaskCompletionSource<Void>()
+        val rename = TaskCompletionSource<Void>()
+        Mockito.doReturn(result.task, rename.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.addSong(song("Denied"))
+        home.name = "Newer"
+        home.restore(homeSnapshot("Older", "Old"))
+        home.restore(null)
+        assertEquals("Denied", home.songs.single().name)
+
+        result.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(home.songs.isEmpty())
+        assertEquals("Newer", home.name)
+        assertTrue(home.hasPendingHomeEdits())
+        Mockito.verify(doc).update(mapOf("name" to "Newer"))
+    }
+
+    @Test
+    fun aLaterRejectionRestoresTheAcknowledgedNameInsteadOfAnOlderSnapshot() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val first = TaskCompletionSource<Void>()
+        val second = TaskCompletionSource<Void>()
+        Mockito.doReturn(first.task, second.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Accepted"
+        home.restore(homeSnapshot("Older", "Keep"))
+        home.name = "Rejected"
+        first.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Rejected", home.name)
+        second.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Accepted", home.name)
+    }
+
+    /** Run transaction attempts explicitly. Delay completion so edits and snapshots can interleave. */
+    private fun pendingHomeRename(vararg reads: DocumentSnapshot): TaskCompletionSource<Void> {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val completion = TaskCompletionSource<Void>()
+        val denied = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        val missing = FirebaseFirestoreException("Missing", FirebaseFirestoreException.Code.NOT_FOUND)
+        val firestore = Mockito.mock(FirebaseFirestore::class.java) { call ->
+            if (call.method.name == "runTransaction") {
+                val block = call.getArgument<Transaction.Function<*>>(0)
+                for (read in reads) {
+                    val tx = Mockito.mock(Transaction::class.java, Mockito.RETURNS_SELF)
+                    Mockito.`when`(tx.get(doc)).thenReturn(read)
+                    block.apply(tx)
+                    if (read.exists()) {
+                        Mockito.verify(tx).update(doc, mapOf("name" to "Created"))
+                    } else {
+                        Mockito.verify(tx).set(doc, mapOf("name" to "Created", "songs" to emptyList<Any>()))
+                    }
+                }
+                completion.task
+            } else {
+                Mockito.RETURNS_DEFAULTS.answer(call)
+            }
+        }
+        Mockito.`when`(doc.firestore).thenReturn(firestore)
+        Mockito.doReturn(Tasks.forException<Void>(missing), Tasks.forException<Void>(denied))
+            .`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.restore(homeSnapshot("Previous", "Old song"))
+        home.name = "Created"
+        shadowOf(Looper.getMainLooper()).idle()
+        return completion
+    }
+
+    @Test
+    fun successfulFallbackCreateConfirmsEmptySongsBeforeALaterSongRejection() {
+        val completion = pendingHomeRename(Mockito.mock(DocumentSnapshot::class.java))
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertTrue(home.songs.isEmpty())
+    }
+
+    @Test
+    fun deniedFallbackCreationUsesTheMissingDocumentRead() {
+        val completion = pendingHomeRename(Mockito.mock(DocumentSnapshot::class.java))
+        completion.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Default", model.defaultSongList.name)
+    }
+
+    @Test
+    fun retriedFallbackUsesTheLastReadOfTheRecreatedHome() {
+        val completion = pendingHomeRename(
+            Mockito.mock(DocumentSnapshot::class.java),
+            homeSnapshot("Other device", "Remote song"),
+        )
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertEquals("Remote song", home.songs.single().name)
+    }
+
+    @Test
+    fun newerSnapshotSupersedesTheFallbackRead() {
+        val completion = pendingHomeRename(homeSnapshot("Other device", "Remote song"))
+        val home = model.defaultSongList
+        home.addSong(song("Rejected"))
+        home.restore(homeSnapshot("Newer", "Newer song"))
+        completion.setResult(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Created", home.name)
+        assertEquals("Newer song", home.songs.single().name)
+    }
+
+    @Test
+    fun failureBeforeATransactionReadDoesNotAssumeAMissingHome() {
+        val completion = pendingHomeRename()
+        completion.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Previous", model.defaultSongList.name)
+    }
+
+    @Test
+    fun firstRejectedRenameAfterAConfirmedRemovalRestoresTheEmptyHome() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        Mockito.doReturn(Tasks.forException<Void>(failure)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val previous = model.defaultSongList
+        model.songLists = model.replaceMissingHome(model.songLists)
+        assertTrue(previous.isDeleted)
+        model.defaultSongList.name = "Rejected"
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Default", model.defaultSongList.name)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+        Mockito.verify(doc).update(mapOf("name" to "Rejected"))
+        Mockito.verifyNoMoreInteractions(doc)
+    }
+
+    @Test
+    fun rejectedWriteFromADetachedOwnerCannotRestoreThatOwnersSnapshot() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val oldWrite = TaskCompletionSource<Void>()
+        Mockito.doReturn(oldWrite.task).`when`(doc).update(Mockito.anyMap<String, Any>())
+        val home = model.defaultSongList
+        home.name = "Rejected"
+        home.restore(homeSnapshot("Previous owner", "Old song"))
+        model.detachFromFirestore()
+        attachDocuments()
+        home.restore(homeSnapshot("Next owner", "New song"))
+        oldWrite.setException(FirebaseFirestoreException("Denied", FirebaseFirestoreException.Code.PERMISSION_DENIED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Next owner", home.name)
+        assertEquals("New song", home.songs.single().name)
+    }
+
+    @Test
+    fun cancelledHomeWriteRemainsPendingUntilADelayedRetrySucceeds() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        Mockito.doReturn(Tasks.forCanceled<Void>(), Tasks.forResult<Void>(null))
+            .`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Cancelled"
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        assertTrue(model.defaultSongList.hasPendingHomeEdits())
+        looper.idleFor(2, TimeUnit.SECONDS)
+        Mockito.verify(doc, Mockito.times(2)).update(mapOf("name" to "Cancelled"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+    }
+
+    @Test
+    fun aPendingNameAloneDoesNotRetainAnotherOwnersSongsOnAMissingHome() {
+        model.defaultSongList.addSong(song("Previous owner"))
+        Preferences.set("depollsoft.pitchperfect.PendingHome.users/owner", """{"name":"Pending"}""")
+        val owner = Mockito.mock(DocumentReference::class.java)
+        val lists = Mockito.mock(CollectionReference::class.java)
+        Mockito.`when`(owner.path).thenReturn("users/owner")
+        Mockito.`when`(owner.collection("songLists")).thenReturn(lists)
+        Mockito.`when`(lists.document("default")).thenReturn(Mockito.mock(DocumentReference::class.java))
+        model.defaultSongList.setParent(owner)
+        model.defaultSongList.restore(null)
+        assertEquals("Pending", model.defaultSongList.name)
+        assertTrue(model.defaultSongList.songs.isEmpty())
+    }
+
+    @Test
+    fun transientHomeFailuresBackOffAndRecoverWithoutAnotherEdit() {
+        val doc = attachDocuments().getValue(SongsModel.DEFAULT_ID)
+        val failure = Tasks.forException<Void>(
+            FirebaseFirestoreException("Offline", FirebaseFirestoreException.Code.UNAVAILABLE),
+        )
+        Mockito.doReturn(failure, failure, Tasks.forResult<Void>(null)).`when`(doc).update(Mockito.anyMap<String, Any>())
+        model.defaultSongList.name = "Queued"
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        Mockito.verify(doc).update(mapOf("name" to "Queued"))
+        looper.idleFor(10, TimeUnit.SECONDS)
+        Mockito.verify(doc, Mockito.times(3)).update(mapOf("name" to "Queued"))
+        assertFalse(model.defaultSongList.hasPendingHomeEdits())
+    }
+
+    @Test
+    fun queuedSnapshotFromAnEarlierAttachmentIsIgnoredEvenWithTheSameDocument() {
+        val callbacks = mutableListOf<EventListener<QuerySnapshot>>()
+        val collection = Mockito.mock(CollectionReference::class.java) { call ->
+            when (call.method.name) {
+                "addSnapshotListener" -> {
+                    callbacks.add(call.getArgument(1))
+                    Mockito.mock(ListenerRegistration::class.java)
+                }
+                "document" -> Mockito.mock(DocumentReference::class.java)
+                else -> Mockito.RETURNS_DEFAULTS.answer(call)
+            }
+        }
+        val owner = Mockito.mock(DocumentReference::class.java)
+        Mockito.`when`(owner.path).thenReturn("users/owner")
+        Mockito.`when`(owner.collection("songLists")).thenReturn(collection)
+        model.attachToFirestore(owner, "owner", store = false)
+        model.detachFromFirestore()
+        model.attachToFirestore(owner, "owner", store = false)
+        assertEquals(2, callbacks.size)
+
+        val stale = Mockito.mock(QuerySnapshot::class.java)
+        callbacks.first().onEvent(stale, null)
+        Mockito.verifyNoInteractions(stale)
+    }
+
+    @Test
+    fun storedCustomListsWithoutTheDefaultStillOpenToMySongs() {
+        val custom = SongList("custom")
+        Preferences.set("depollsoft.pitchperfect.SongLists", mapOf(custom.id to custom))
+        val reloaded = SongsModel::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+
+        assertEquals(SongsModel.DEFAULT_ID, reloaded.currentList.id)
+        assertEquals(listOf(SongsModel.DEFAULT_ID, "custom"), reloaded.orderedLists.map { it.id })
     }
 
     @Test
