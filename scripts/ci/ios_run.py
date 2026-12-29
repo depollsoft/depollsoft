@@ -135,16 +135,29 @@ def start_diagnostics(simulator, pid):
         return None
 
 
+def wait_for_exit(process, timeout, kill_timeout):
+    try:
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            signal_command(process, signal.SIGKILL)
+            process.wait(timeout=kill_timeout)
+    except (SystemExit, KeyboardInterrupt):
+        # A deadline or cancellation can interrupt either wait. A surviving
+        # process group would keep the workflow's log pipe open.
+        signal_command(process, signal.SIGKILL)
+        try:
+            process.wait(timeout=kill_timeout)
+        except subprocess.TimeoutExpired:
+            print('[ios_run] Interrupted process did not exit promptly', flush=True)
+        raise
+
+
 def finish_diagnostics(worker):
     try:
-        worker.wait(timeout=5)
+        wait_for_exit(worker, timeout=5, kill_timeout=2)
     except subprocess.TimeoutExpired:
-        print('[ios_run] Stopping slow diagnostics before cleanup', flush=True)
-        signal_command(worker, signal.SIGKILL)
-        try:
-            worker.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            print('[ios_run] Diagnostic sampler did not exit promptly', flush=True)
+        print('[ios_run] Diagnostic sampler did not exit promptly', flush=True)
 
 
 def settle_hosted_runner():
@@ -304,11 +317,7 @@ def run(command, *,
             if child is not None:
                 try:
                     signal_command(child, signal.SIGTERM)
-                    try:
-                        child.wait(timeout=shutdown_timeout)
-                    except subprocess.TimeoutExpired:
-                        signal_command(child, signal.SIGKILL)
-                        child.wait(timeout=5)
+                    wait_for_exit(child, timeout=shutdown_timeout, kill_timeout=5)
                 finally:
                     child.stdout.close()
                     if diagnostics is not None:

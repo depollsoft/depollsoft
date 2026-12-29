@@ -127,6 +127,18 @@ class HostedRunnerTests(unittest.TestCase):
             kill.assert_called_once_with(worker.pid, ios_run.signal.SIGKILL)
             self.assertEqual([c.kwargs['timeout'] for c in worker.wait.call_args_list], [5, 2])
 
+    def test_deadline_during_diagnostics_reaps_the_sampler_and_still_fails(self):
+        for error in (SystemExit('test deadline'), KeyboardInterrupt()):
+            with self.subTest(error=type(error)), patch('ios_run.subprocess.Popen') as start, \
+                    patch('ios_run.os.killpg') as kill:
+                worker = ios_run.start_diagnostics(DEVICE, 1234)
+                worker.wait.side_effect = [error, -9]
+                with self.assertRaises(type(error)) as caught:
+                    ios_run.finish_diagnostics(worker)
+                self.assertIs(caught.exception, error)
+                kill.assert_called_once_with(worker.pid, ios_run.signal.SIGKILL)
+                self.assertEqual([c.kwargs['timeout'] for c in worker.wait.call_args_list], [5, 2])
+
     def test_shutdown_timeout_only_warns_on_disposable_runner(self):
         for actions, runner in [('true', 'github-hosted'), ('true', 'self-hosted'), ('', 'github-hosted')]:
             env = {'GITHUB_ACTIONS': actions, 'RUNNER_ENVIRONMENT': runner}
