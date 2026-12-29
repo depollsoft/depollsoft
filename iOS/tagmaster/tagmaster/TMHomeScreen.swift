@@ -387,13 +387,18 @@ struct TMHomeScreen: View {
             }
             .accessibilityIdentifier("home.list.\(key)")
             .tmTextRow()
+            .swipeActions {
+                // The default destructive swipe can remove the row twice when the
+                // alert confirms. Keep it visible until the user decides.
+                Button("Delete") { model.confirmDelete(key) }.tint(.red)
+            }
             .contextMenu {
                 Button { model.rename(key) } label: { Label("Rename…", systemImage: "pencil") }
                 Button(role: .destructive) { model.confirmDelete(key) } label: { Label("Delete…", systemImage: "trash") }
             }
         }
         .onDelete { offsets in
-            // Asks first; the row stays until the confirmation is answered.
+            // Keep the native minus control in edit mode.
             if let index = offsets.first, model.customKeys.indices.contains(index) {
                 model.confirmDelete(model.customKeys[index])
             }
