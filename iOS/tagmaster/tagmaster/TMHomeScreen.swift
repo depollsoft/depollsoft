@@ -101,11 +101,12 @@ final class TMHomeModel: TMTagListing {
 
     func reload() {
         pendingRefresh = false
-        favorites = TMTagLists.ids(for: TMTagLists.favoriteKey)
-        teachableCount = TMTagLists.ids(for: TMTagLists.teachableKey).count
-        customKeys = TMTagLists.customKeys()
-        listNames = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, TMTagLists.name(for: $0)) })
-        listCounts = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, TMTagLists.ids(for: $0).count) })
+        let snapshot = TMTagLists.Snapshot()
+        favorites = snapshot.ids(for: TMTagLists.favoriteKey)
+        teachableCount = snapshot.ids(for: TMTagLists.teachableKey).count
+        customKeys = snapshot.customKeys
+        listNames = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, snapshot.name(for: $0)) })
+        listCounts = Dictionary(uniqueKeysWithValues: customKeys.map { ($0, snapshot.ids(for: $0).count) })
         if !canEdit && isEditing { isEditing = false }
         syncSelection()
     }
@@ -386,13 +387,18 @@ struct TMHomeScreen: View {
             }
             .accessibilityIdentifier("home.list.\(key)")
             .tmTextRow()
+            .swipeActions {
+                // The default destructive swipe can remove the row twice when the
+                // alert confirms. Keep it visible until the user decides.
+                Button("Delete") { model.confirmDelete(key) }.tint(.red)
+            }
             .contextMenu {
                 Button { model.rename(key) } label: { Label("Rename…", systemImage: "pencil") }
                 Button(role: .destructive) { model.confirmDelete(key) } label: { Label("Delete…", systemImage: "trash") }
             }
         }
         .onDelete { offsets in
-            // Asks first; the row stays until the confirmation is answered.
+            // Keep the native minus control in edit mode.
             if let index = offsets.first, model.customKeys.indices.contains(index) {
                 model.confirmDelete(model.customKeys[index])
             }

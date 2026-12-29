@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import bolts.Task
 import bolts.TaskCompletionSource
@@ -15,6 +16,7 @@ import depollsoft.tagmaster.barbershop.RemoteLocation
 import depollsoft.tagmaster.barbershop.Tag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.ArgumentMatchers.anyBoolean
@@ -22,6 +24,7 @@ import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.spy
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -95,6 +98,54 @@ class SummaryLoadingStateTest : ComposeScreenTest() {
 
     @Test
     fun ratingAndSheetFailureGiveTheControlsBack() = exercise(fail = true)
+
+    @Test
+    fun aRejectedRatingCanBeRetriedAndOnlyAcceptanceIsStored() {
+        val (tag, rating) = summary()
+        rate()
+        rating.setResult(false)
+        idle()
+        assertFalse(RatingsModel.isRated(tag.id))
+        node("rateButton").assertIsEnabled()
+        doReturn(Task.forResult(true)).`when`(tag).rate(4)
+        compose.onNodeWithText(string(R.string.detail_retry)).performSemanticsAction(SemanticsActions.OnClick)
+        idle()
+        assertTrue(RatingsModel.isRated(tag.id))
+        node("rateButton").assertIsNotEnabled()
+    }
+
+    @Test
+    fun retryAfterChangingTagsDoesNotSubmitAStaleRating() {
+        val (tag, rating) = summary()
+        rate()
+        rating.setError(IllegalStateException("Controlled failure"))
+        idle()
+        val detail = (controller!!.get() as TagDetailActivity).detail
+        val next =
+            Tag().apply {
+                id = tag.id + 1
+                title = "Next tag"
+                parts = 4
+            }
+        detail.loader = { _, _ -> Task.forResult(next) }
+        detail.showTag(next.id)
+        idle()
+        assertEquals(next.title, text("toolbarTitle"))
+        compose.onNodeWithText(string(R.string.detail_retry)).performSemanticsAction(SemanticsActions.OnClick)
+        idle()
+        verify(tag).rate(4)
+        assertFalse(RatingsModel.isRated(next.id))
+    }
+
+    @Test
+    fun aCancelledRatingIsNotStored() {
+        val (tag, rating) = summary()
+        rate()
+        rating.setCancelled()
+        idle()
+        assertFalse(RatingsModel.isRated(tag.id))
+        node("rateButton").assertIsEnabled()
+    }
 
     private fun sheetMusic(valid: Boolean) {
         val output = ByteArrayOutputStream()

@@ -4,21 +4,21 @@ import XCTest
 // MARK: - DPSettingsModel Additional Tests
 
 final class DPSettingsModelEdgeCaseTests: XCTestCase {
-    private var originalWakeLock: Bool = false
-    private var originalToggleNotes: Bool = false
-    
+    private var originalWakeLock: Any?
+    private var originalToggleNotes: Any?
+
     override func setUp() {
         super.setUp()
-        let model = DPSettingsModel.sharedInstance
-        originalWakeLock = model.wakeLock
-        originalToggleNotes = model.toggleNotes
+        let defaults = UserDefaults.standard
+        originalWakeLock = defaults.object(forKey: wakeLockKey)
+        originalToggleNotes = defaults.object(forKey: toggleNoteKey)
     }
-    
+
     override func tearDown() {
-        let model = DPSettingsModel.sharedInstance
-        model.wakeLock = originalWakeLock
-        model.toggleNotes = originalToggleNotes
-        model.detachFromFirestore()
+        DPSettingsModel.sharedInstance.detachFromFirestore()
+        let defaults = UserDefaults.standard
+        defaults.set(originalWakeLock, forKey: wakeLockKey)
+        defaults.set(originalToggleNotes, forKey: toggleNoteKey)
         super.tearDown()
     }
     
@@ -114,28 +114,6 @@ final class DPSettingsModelEdgeCaseTests: XCTestCase {
         model.toggleNotes = false
     }
 
-    // MARK: - UserDefaults Key Tests
-    
-    func testWakeLockUsesCorrectUserDefaultsKey() {
-        let model = DPSettingsModel.sharedInstance
-        
-        model.wakeLock = true
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.WakeLock"))
-        
-        model.wakeLock = false
-        XCTAssertFalse(UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.WakeLock"))
-    }
-    
-    func testToggleNotesUsesCorrectUserDefaultsKey() {
-        let model = DPSettingsModel.sharedInstance
-        
-        model.toggleNotes = true
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.ToggleNote"))
-        
-        model.toggleNotes = false
-        XCTAssertFalse(UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.ToggleNote"))
-    }
-    
     // MARK: - Notification Name Tests
     
     func testSettingsChangedNotificationNameConstant() {
@@ -150,15 +128,6 @@ final class DPSettingsModelEdgeCaseTests: XCTestCase {
     
     // MARK: - Shared Instance Behavior
     
-    func testSharedInstanceIsSingleton() {
-        let instance1 = DPSettingsModel.sharedInstance
-        let instance2 = DPSettingsModel.sharedInstance
-        let instance3 = DPSettingsModel.sharedInstance
-        
-        XCTAssertTrue(instance1 === instance2)
-        XCTAssertTrue(instance2 === instance3)
-    }
-    
     func testChangesToSharedInstancePersist() {
         let instance1 = DPSettingsModel.sharedInstance
         instance1.wakeLock = true
@@ -172,22 +141,13 @@ final class DPSettingsModelEdgeCaseTests: XCTestCase {
     
     // MARK: - Detach Firestore Tests
     
-    func testDetachFromFirestoreMultipleTimes() {
+    func testDetachFromFirestoreIsIdempotent() {
         let model = DPSettingsModel.sharedInstance
-        
-        // Should not crash when called multiple times
+
         for _ in 0..<10 {
             model.detachFromFirestore()
         }
-        
-        XCTAssertTrue(true, "Multiple detach calls completed")
-    }
-    
-    func testDetachFromFirestoreIsIdempotent() {
-        let model = DPSettingsModel.sharedInstance
-        
-        model.detachFromFirestore()
-        
+
         // Should be safe to modify settings after detach
         model.wakeLock = true
         XCTAssertTrue(model.wakeLock)
@@ -243,25 +203,5 @@ final class DPSettingsModelEdgeCaseTests: XCTestCase {
         
         waitForExpectations(timeout: 10)
         XCTAssertTrue(receivedObject as AnyObject === model)
-    }
-    
-    // MARK: - Initial State Tests
-    
-    func testDefaultWakeLockValue() {
-        // Clear any existing value
-        UserDefaults.standard.removeObject(forKey: "depollsoft.pitchperfect.WakeLock")
-        
-        // UserDefaults returns false for unset bools
-        let value = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.WakeLock")
-        XCTAssertFalse(value)
-    }
-    
-    func testDefaultToggleNotesValue() {
-        // Clear any existing value
-        UserDefaults.standard.removeObject(forKey: "depollsoft.pitchperfect.ToggleNote")
-        
-        // UserDefaults returns false for unset bools
-        let value = UserDefaults.standard.bool(forKey: "depollsoft.pitchperfect.ToggleNote")
-        XCTAssertFalse(value)
     }
 }

@@ -6,13 +6,19 @@ import android.app.Application;
 import android.content.Context;
 
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
+import java.util.concurrent.TimeUnit;
+
+import bolts.Task;
 
 import depollsoft.lib.activity.RichApplication;
 
@@ -21,6 +27,8 @@ import depollsoft.lib.activity.RichApplication;
  */
 @RunWith(RobolectricTestRunner.class)
 public class ContentCacheTest {
+
+    @Rule public final TemporaryFolder sources = new TemporaryFolder();
 
     private ContentCache cache;
     private Context context;
@@ -33,16 +41,6 @@ public class ContentCacheTest {
         
         context = app.getApplicationContext();
         cache = new ContentCache(context);
-    }
-
-    // =====================================================================
-    // Constructor tests
-    // =====================================================================
-
-    @Test
-    public void constructor_withValidContext_createsInstance() {
-        ContentCache newCache = new ContentCache(context);
-        assertNotNull(newCache);
     }
 
     // =====================================================================
@@ -85,42 +83,45 @@ public class ContentCacheTest {
         assertTrue(result.contains("_d_"));
     }
 
-    // =====================================================================
-    // getCacheSize tests
-    // =====================================================================
-
-    @Test
-    public void getCacheSize_onEmptyCache_returnsZeroOrSmall() {
-        // Clear cache first
-        cache.clearCache();
-        
-        long size = cache.getCacheSize();
-        
-        // After clearing, should be 0 or very small
-        assertTrue("Cache size should be small after clearing", size >= 0);
+    private static File loaded(Task<File> task) throws Exception {
+        assertTrue(task.waitForCompletion(5, TimeUnit.SECONDS));
+        assertNull(task.getError());
+        assertNotNull(task.getResult());
+        return task.getResult();
     }
 
-    // =====================================================================
-    // clearCache tests
-    // =====================================================================
-
     @Test
-    public void clearCache_doesNotThrow() {
-        // Just verify it doesn't throw an exception
-        try {
-            cache.clearCache();
-        } catch (Exception e) {
-            fail("clearCache should not throw exception: " + e.getMessage());
+    public void publicAndPrivateEntriesShareSizeAndClearAcrossInstances() throws Exception {
+        File source = sources.newFile("source.txt");
+        try (FileOutputStream stream = new FileOutputStream(source)) {
+            stream.write(new byte[]{1, 2, 3});
         }
+        String url = source.toURI().toString();
+        File privateFile = loaded(cache.loadContentPrivate(url, "txt", false));
+        File publicFile = loaded(cache.loadContentPublic(url, "txt", false));
+        assertNotEquals(privateFile, publicFile);
+
+        ContentCache other = new ContentCache(context);
+        assertEquals(6L, other.getCacheSize());
+        cache.clearCache();
+        cache.clearCache();
+        assertEquals(0L, other.getCacheSize());
+        assertFalse(privateFile.exists());
+        assertFalse(publicFile.exists());
     }
 
     @Test
-    public void clearCache_calledMultipleTimes_doesNotThrow() {
-        // Verify idempotent behavior
-        cache.clearCache();
-        cache.clearCache();
-        cache.clearCache();
-        // If we get here without exception, test passes
+    public void forceRefreshReplacesTheCachedCopy() throws Exception {
+        File source = sources.newFile("source.txt");
+        String url = source.toURI().toString();
+        File entry = loaded(cache.loadContentPrivate(url, "txt", false));
+        assertEquals(0L, entry.length());
+
+        try (FileOutputStream stream = new FileOutputStream(source)) {
+            stream.write(42);
+        }
+        assertEquals(0L, loaded(cache.loadContentPrivate(url, "txt", false)).length());
+        assertEquals(1L, loaded(cache.loadContentPrivate(url, "txt", true)).length());
     }
 
     // =====================================================================
@@ -149,70 +150,6 @@ public class ContentCacheTest {
         } catch (Exception e) {
             fail("deletePublicContent should not throw for non-existent file: " + e.getMessage());
         }
-    }
-
-    // =====================================================================
-    // loadContentPrivate tests
-    // =====================================================================
-
-    @Test
-    public void loadContentPrivate_returnsTask() {
-        // Verify it returns a non-null Task
-        bolts.Task<File> task = cache.loadContentPrivate(
-            "http://example.com/test_" + System.nanoTime(), 
-            "txt", 
-            false
-        );
-        assertNotNull(task);
-    }
-
-    @Test
-    public void loadContentPublic_returnsTask() {
-        // Verify it returns a non-null Task
-        bolts.Task<File> task = cache.loadContentPublic(
-            "http://example.com/test_" + System.nanoTime(), 
-            "txt", 
-            false
-        );
-        assertNotNull(task);
-    }
-
-    // =====================================================================
-    // Integration tests
-    // =====================================================================
-
-    @Test
-    public void multipleCacheInstances_withSameContext_shareSameDirectories() {
-        ContentCache cache1 = new ContentCache(context);
-        ContentCache cache2 = new ContentCache(context);
-        
-        // Both should work without interfering
-        assertNotNull(cache1);
-        assertNotNull(cache2);
-        
-        // Clear from one should affect the other's view (they share directories)
-        cache1.clearCache();
-        assertTrue("Both caches should see empty state", cache2.getCacheSize() >= 0);
-    }
-
-    @Test
-    public void loadContent_withForceRefresh_true_returnsTask() {
-        bolts.Task<File> task = cache.loadContentPrivate(
-            "http://example.com/refresh_" + System.nanoTime(),
-            "txt",
-            true  // force refresh
-        );
-        assertNotNull(task);
-    }
-
-    @Test
-    public void loadContent_withForceRefresh_false_returnsTask() {
-        bolts.Task<File> task = cache.loadContentPrivate(
-            "http://example.com/norefresh_" + System.nanoTime(),
-            "txt",
-            false  // don't force refresh
-        );
-        assertNotNull(task);
     }
 
     @Test

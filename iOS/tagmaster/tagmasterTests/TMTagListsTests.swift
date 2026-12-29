@@ -372,7 +372,8 @@ final class TMTagListsTests: XCTestCase {
         let local = TMTagLists.createList(named: "Local only")!
         TMTagLists.add(9, to: local)
         var seeded = 0
-        DPAppDelegate.handleUserSnapshot(exists: false, fromCache: true, lists: nil, info: nil) { seeded += 1 }
+        DPAppDelegate.handleUserSnapshot(exists: false, fromCache: true, lists: nil, info: nil,
+                                         prefetch: { _ in XCTFail() }) { seeded += 1 }
         XCTAssertEqual(seeded, 0)
         XCTAssertEqual(TMTagLists.customKeys(), [local])
         XCTAssertEqual(TMTagLists.ids(for: local), [9])
@@ -381,7 +382,8 @@ final class TMTagListsTests: XCTestCase {
     func testTheServerConfirmingNoDocumentSeedsABrandNewAccountFromThisDevice() {
         let local = TMTagLists.createList(named: "Local only")!
         var seeded = 0
-        DPAppDelegate.handleUserSnapshot(exists: false, fromCache: false, lists: nil, info: nil) { seeded += 1 }
+        DPAppDelegate.handleUserSnapshot(exists: false, fromCache: false, lists: nil, info: nil,
+                                         prefetch: { _ in XCTFail() }) { seeded += 1 }
         XCTAssertEqual(seeded, 1)
         XCTAssertEqual(TMTagLists.customKeys(), [local])
     }
@@ -392,12 +394,39 @@ final class TMTagListsTests: XCTestCase {
         TMTagLists.add(1809, to: TMTagLists.favoriteKey)
         var seeded = 0
         DPAppDelegate.handleUserSnapshot(exists: true, fromCache: false,
-                                         lists: ["remote-key": [7]],
-                                         info: ["remote-key": ["name": "Remote", "order": 0]]) { seeded += 1 }
+                                         lists: ["remote-key": [7, 3, 7]],
+                                         info: ["remote-key": ["name": "Remote", "order": 0]],
+                                         prefetch: { XCTAssertEqual($0, [7, 3]) }) { seeded += 1 }
         XCTAssertEqual(seeded, 0)
         XCTAssertEqual(TMTagLists.customKeys(), ["remote-key"])
         XCTAssertEqual(TMTagLists.ids(for: TMTagLists.favoriteKey), [])
         XCTAssertEqual(TMTagLists.ids(for: local), [])
+    }
+
+    func testEmptySnapshotClearsLocalListsWithoutPrefetching() {
+        TMTagLists.add(1809, to: TMTagLists.favoriteKey)
+        DPAppDelegate.handleUserSnapshot(exists: true, fromCache: false,
+                                         lists: ["empty": []], info: nil,
+                                         prefetch: { _ in XCTFail("Nothing to prefetch") },
+                                         seed: { XCTFail("Existing account") })
+        XCTAssertEqual(TMTagLists.ids(for: TMTagLists.favoriteKey), [])
+        XCTAssertEqual(TMTagLists.customKeys(), ["empty"])
+    }
+
+    func testEachSnapshotPrefetchesDistinctIdsWithoutChangingTheLists() {
+        let lists = [
+            TMTagLists.favoriteKey: [1809, 42, 1809],
+            TMTagLists.teachableKey: [42, 7],
+            "set": [7, 1809]
+        ]
+        var requests: [[Int]] = []
+        for fromCache in [true, false] {
+            DPAppDelegate.handleUserSnapshot(exists: true, fromCache: fromCache, lists: lists, info: nil,
+                                             prefetch: { requests.append($0.sorted()) },
+                                             seed: { XCTFail("Existing account") })
+        }
+        XCTAssertEqual(requests, [[7, 42, 1809], [7, 42, 1809]])
+        XCTAssertEqual(TMTagLists.storedLists() as? [String: [Int]], lists)
     }
 
     func testApplyRemoteReplacesBuiltInListsTheRemoteDoesMention() {
@@ -445,6 +474,32 @@ final class TMTagListsTests: XCTestCase {
     }
 
     // MARK: - Storage
+
+    func testOneSnapshotKeepsNamesOrderAndMembershipTogetherAcrossEdits() {
+        TMTagLists.applyRemote(
+            lists: ["legacy": [7], "named": [3, 7], TMTagLists.favoriteKey: [3]],
+            info: ["empty": ["order": 0], "named": ["name": "First", "order": 1]]
+        )
+        let before = TMTagLists.Snapshot()
+        TMTagLists.applyRemote(
+            lists: ["named": [8]],
+            info: ["named": ["name": "Second", "order": 0]]
+        )
+
+        XCTAssertEqual(before.customKeys, ["empty", "named", "legacy"])
+        XCTAssertEqual(before.name(for: "named"), "First")
+        XCTAssertEqual(before.name(for: "legacy"), "legacy")
+        XCTAssertEqual(before.ids(for: "empty"), [])
+        XCTAssertEqual(before.ids(for: "named"), [3, 7])
+        XCTAssertEqual(before.ids(for: TMTagLists.favoriteKey), [3])
+
+        let after = TMTagLists.Snapshot()
+        XCTAssertEqual(after.allKeys, [TMTagLists.favoriteKey, TMTagLists.teachableKey, "named"])
+        XCTAssertEqual(after.name(for: "named"), "Second")
+        XCTAssertEqual(after.ids(for: "named"), [8])
+        XCTAssertEqual(TMTagLists.keysContaining(7), [])
+        XCTAssertEqual(TMTagLists.validateName("first", excluding: nil), .none)
+    }
 
     func testTheRegistryRoundTripsThroughUserDefaults() {
         let first = TMTagLists.createList(named: "Afterglow set")!

@@ -90,28 +90,35 @@ public class ContentCache {
     return Task.callInBackground(new Callable<File>() {
       @Override
       public File call() throws Exception {
-        InputStream is = null;
-        FileOutputStream fos = null;
+        // The final path is a cache hit as soon as it exists, even during a refresh.
+        File download = File.createTempFile("download-", ".tmp", baseDir);
+        boolean published = false;
         try {
-          URL connectUrl = new URL(url);
-          is = connectUrl.openStream();
-          fos = new FileOutputStream(filePath);
-          byte[] buffer = new byte[1024];
-          int numRead = 0;
-          while ((numRead = is.read(buffer)) > 0) {
-            fos.write(buffer, 0, numRead);
+          java.net.URLConnection connection = new URL(url).openConnection();
+          int expectedLength;
+          try (InputStream is = connection.getInputStream();
+               FileOutputStream fos = new FileOutputStream(download)) {
+            expectedLength = connection.getContentLength();
+            byte[] buffer = new byte[1024];
+            int numRead;
+            while ((numRead = is.read(buffer)) != -1) {
+              fos.write(buffer, 0, numRead);
+            }
           }
+          // Some streams report EOF without throwing on a truncated response.
+          if (expectedLength >= 0 && download.length() != expectedLength) {
+            throw new java.io.IOException("Incomplete cache download");
+          }
+          published = download.renameTo(filePath);
+          if (!published) {
+            throw new java.io.IOException("Could not publish cache download");
+          }
+          return filePath;
         } finally {
-          try {
-            if (is != null)
-              is.close();
-            if (fos != null)
-              fos.close();
-          } catch (Exception e) {
-            e.printStackTrace();
+          if (!published) {
+            download.delete();
           }
         }
-        return filePath;
       }
     });
   }

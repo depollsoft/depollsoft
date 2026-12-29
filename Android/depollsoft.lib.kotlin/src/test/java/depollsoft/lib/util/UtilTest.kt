@@ -180,15 +180,10 @@ class UtilTest {
 
         val holder = TestHolder()
 
-        // First read should hit storage
-        val val1 = holder.value
-        assertEquals("initial", val1)
-
-        // Subsequent reads should use cached value
-        val val2 = holder.value
-        val val3 = holder.value
-        assertEquals("initial", val2)
-        assertEquals("initial", val3)
+        setPref(key, "before first read")
+        assertEquals("before first read", holder.value)
+        setPref(key, "after first read")
+        assertEquals("before first read", holder.value)
     }
 
     @Test
@@ -203,9 +198,8 @@ class UtilTest {
         assertEquals("initial", holder.value)
 
         holder.value = "updated"
-        assertEquals("updated", holder.value)
-
-        // Should still return cached value on subsequent reads
+        assertEquals("updated", getPref<String>(key))
+        setPref(key, "external")
         assertEquals("updated", holder.value)
     }
 
@@ -245,32 +239,8 @@ class UtilTest {
         val holder = TestHolder()
         assertEquals(0, holder.count)
 
-        // Multiple reads should return cached value
-        assertEquals(0, holder.count)
-        assertEquals(0, holder.count)
-
         holder.count = 10
         assertEquals(10, holder.count)
-        assertEquals(10, holder.count)
-    }
-
-    @Test
-    fun writeThroughPreference_lazy_initialization() {
-        val key = "writethrough_lazy_test_${System.nanoTime()}"
-
-        class TestHolder {
-            var value by writeThroughPreference(key, "initial")
-        }
-
-        val holder = TestHolder()
-
-        // First read triggers initialization
-        val val1 = holder.value
-        assertEquals("initial", val1)
-
-        // Subsequent reads use cache
-        val val2 = holder.value
-        assertEquals("initial", val2)
     }
 
     @Test

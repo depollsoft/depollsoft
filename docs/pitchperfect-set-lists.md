@@ -41,7 +41,10 @@ Rules:
   with no `order` sort after all ordered lists, by display name. Reordering
   rewrites `order` on every custom list (0, 1, 2 …) so the sequence is dense.
 - **Create.** Writes `{name, songs: [], order: <count of custom lists>}`.
-- **Rename.** Updates `name` only.
+- **Edit.** A rename updates only `name`, a reorder updates only `order`, and
+  a song edit updates only `songs`. These updates require an existing document,
+  so a stale edit cannot recreate a deleted custom list. Creation, explicit
+  account seeding and Undo write complete documents.
 - **Duplicate.** A new document with fresh id, name `"<name> copy"` (then
   `"<name> copy 2"`, `copy 3` … until unique), `order` after every existing
   list, and deep copies of every song **with fresh song ids**. Song ids are
@@ -62,8 +65,10 @@ Rules:
   always kept; its songs are replaced by the account's, as before). A
   brand-new account (created by this sign-in, which Firebase's creation and
   last-sign-in stamps reveal) uploads the device's lists instead. A cached
-  snapshot never prunes. A remote `REMOVED` change drops the list locally; a
-  remote `MODIFIED` change restores name, songs, and order.
+  snapshot never prunes. A remote `REMOVED` change drops a custom list locally.
+  If My Songs is missing on the server, the device keeps an empty home list
+  unless the current account has unconfirmed edits. A remote `MODIFIED`
+  change restores name, songs, and order.
 - Older app versions read only `default` and write `{name, songs}` with merge,
   so `order` survives on the default document (where it is ignored anyway) and
   custom lists are untouched.
@@ -258,6 +263,19 @@ both platforms for when it grows one.
   Songs tab re-renders the selector and rows on every change; if the current
   list disappears, the tab falls back to My Songs without leaving the page.
 - Reorder is committed on drop, never per step.
+- Only unconfirmed edits to My Songs are saved separately in local preferences
+  under `depollsoft.pitchperfect.PendingHome.<owner document path>`. Both
+  clients send one update at a time, keep the newest edit to each field and
+  resume pending work for the same account after an offline relaunch. Transient
+  failures retry with exponential delays up to one minute. An acknowledgment
+  or permanent rejection clears only the submitted field values that have not
+  changed again. For a rejected field, the client restores the latest known
+  server value in memory and local storage without another write to Firestore.
+  Explicit sign-out, switching owners or seeding replaces the app's pending
+  queue. This does not cancel writes already handed to Firestore.
+  If an edit reaches a missing home document, a transaction rechecks existence,
+  then updates just the edited fields or creates a complete document using
+  `Default` and an empty song array for missing fields.
 - While a Firestore snapshot is being applied, no write goes back (the
   existing restore guard on both platforms), including for `order`.
 

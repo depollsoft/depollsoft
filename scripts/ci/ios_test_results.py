@@ -124,10 +124,37 @@ def format_coverage_report(report):
     return '\n'.join(rows) + '\n'
 
 
-def main(schemes):
+def export_coverage(scheme, bundle):
+    # Keep partial stdout out of the artifact glob if xccov stalls or fails.
+    raw = subprocess.check_output([
+        os.environ.get('XCRUN', 'xcrun'), 'xccov', 'view', '--report', '--json', str(bundle),
+    ], text=True, timeout=60)
+    report = json.loads(raw)
+    fraction = report.get('lineCoverage') if isinstance(report, dict) else None
+    if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+        raise ValueError('xccov returned missing or invalid lineCoverage')
+    targets = report.get('targets')
+    if not isinstance(targets, list) or not targets:
+        raise ValueError('xccov returned no coverage targets')
+    rendered = format_coverage_report(report)
+    Path(f'{scheme}-coverage.txt').write_text(rendered)
+    Path(f'{scheme}-coverage.json').write_text(raw)
+
+
+def main(schemes, *, coverage=False):
     failed = False
     for scheme in schemes:
         try:
+            suffixes = ('coverage.json', 'coverage.txt') if coverage else ('summary.json', 'junit.xml')
+            for suffix in suffixes:
+                Path(f'{scheme}-{suffix}').unlink(missing_ok=True)
+            # Interrupted runs can leave a directory that neither tool can open.
+            bundle = Path(f'{scheme}-results.xcresult')
+            if not (bundle / 'Info.plist').is_file():
+                raise ValueError(f'Missing {bundle}/Info.plist. Check the native test log for an interrupted run.')
+            if coverage:
+                export_coverage(scheme, bundle)
+                continue
             raw = subprocess.check_output([
                 os.environ.get('XCRUN', 'xcrun'), 'xcresulttool', 'get', 'test-results', 'summary',
                 '--path', f'{scheme}-results.xcresult', '--compact',
@@ -155,6 +182,10 @@ def main(schemes):
 if __name__ == '__main__':
     if len(sys.argv) < 2:
         raise SystemExit('Provide at least one test scheme')
+    if sys.argv[1] == '--export-coverage':
+        if len(sys.argv) < 3:
+            raise SystemExit('Provide at least one test scheme')
+        raise SystemExit(main(sys.argv[2:], coverage=True))
     if sys.argv[1] == '--format-coverage':
         if len(sys.argv) != 4:
             raise SystemExit('Usage: ios_test_results.py --format-coverage <json> <txt>')

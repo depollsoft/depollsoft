@@ -121,6 +121,7 @@ final class RowActivationTests: PitchPerfectTestCase {
         app.show(tab: 1)
         let notes = DPNote.prunedNotes() as! [DPNote]
         let note = notes[notes.count / 2]
+        app.ui.wait { app.ui.exists(label: NoteSpelling.spoken(note)) }
         let row = try XCTUnwrap(app.ui.element(label: NoteSpelling.spoken(note)))
         XCTAssertTrue(row.accessibilityTraits.contains(.button))
         app.ui.tap(label: NoteSpelling.spoken(note))
@@ -128,7 +129,12 @@ final class RowActivationTests: PitchPerfectTestCase {
         app.ui.tap(label: NoteSpelling.spoken(note))
         XCTAssertFalse(note.isPlaying, "and a second activation stops it, as a second press would")
 
+        // The two tabs share notes. Wait for Notes.onDisappear to stop its
+        // sounding note before asking Keys to play one.
+        app.ui.tap(label: NoteSpelling.spoken(note))
+        XCTAssertTrue(note.isPlaying)
         app.show(tab: 2)
+        settle { !note.isPlaying }
         let key = (DPKey.majorKeys() as! [DPKey])[6]
         app.ui.tap(label: SongEditorSpeech.name(for: key, minor: false))
         XCTAssertTrue(key.note.isPlaying, "the Keys row plays for VoiceOver")

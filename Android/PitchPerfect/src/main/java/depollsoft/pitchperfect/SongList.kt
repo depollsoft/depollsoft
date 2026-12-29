@@ -1,15 +1,23 @@
 package depollsoft.pitchperfect
 
+import android.os.Handler
+import android.os.Looper
+import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.getField
 import depollsoft.lib.json.JsonSerializer
 import depollsoft.lib.state.StateField
 import depollsoft.lib.state.StateList
 import depollsoft.lib.toMap
+import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.lib.PitchedSong
 import org.json.JSONObject
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * One set list: its songs in order, its name and its place among the lists.
@@ -21,6 +29,7 @@ import org.json.JSONObject
  */
 class SongList constructor() {
     private var reference: DocumentReference? = null
+    private var homeEdits: HomeEdits? = null
     lateinit var id: String
 
     private val nameField = StateField("")
@@ -29,7 +38,7 @@ class SongList constructor() {
         set(value) {
             if (nameField.get() == value) return
             nameField.set(value)
-            changed()
+            store(Change.NAME)
         }
 
     private val songsField = StateField(StateList<PitchedSong>())
@@ -65,36 +74,76 @@ class SongList constructor() {
         restore(snapshot)
     }
 
-    fun setParent(userRef: DocumentReference) {
-        this.reference = userRef.collection("songLists").document(id)
+    fun setParent(userRef: DocumentReference?) {
+        homeEdits?.stop()
+        reference = userRef?.collection("songLists")?.document(id)
+        homeEdits = if (id == SongsModel.DEFAULT_ID && userRef != null) {
+            HomeEdits(requireNotNull(reference), userRef.path, ::restoreRejected)
+        } else null
     }
 
-    fun restore(snapshot: DocumentSnapshot) {
-        @Suppress("UNCHECKED_CAST")
-        val rawSongs = snapshot.getField<Any>("songs")!! as List<Any>
+    internal fun hasPendingHomeEdits() = homeEdits?.pending?.isNotEmpty() == true
+
+    internal fun resumeHomeEdits() {
+        homeEdits?.flush()
+    }
+
+    /** A missing home snapshot has neutral defaults for fields this owner hasn't edited. */
+    fun restore(snapshot: DocumentSnapshot?, metadataOnly: Boolean = false) {
+        val remoteName = snapshot?.getString("name") ?: if (id == SongsModel.DEFAULT_ID) "Default" else id
+        val remoteSongs = snapshot?.getField<Any>("songs") ?: emptyList<Any>()
+        val edits = homeEdits
+        if (edits != null && snapshot?.metadata?.hasPendingWrites() != true) {
+            edits.confirmed = mapOf("name" to remoteName, "songs" to remoteSongs)
+        }
+        if (metadataOnly) return
+        order = snapshot?.getLong("order")
+        applyFields(edits?.pending?.get("name") as? String ?: remoteName, edits?.pending?.get("songs") ?: remoteSongs)
+    }
+
+    /** Roll back only rejected fields. A detached owner must never overwrite the current list. */
+    private fun restoreRejected(fields: Map<String, Any?>) {
+        if (isDeleted || !SongsModel.isInitialized) return
+        val model = SongsModel.get()
+        val lists = model.songLists
+        if (lists[id] !== this) return
+        applyFields(fields["name"] as? String, fields["songs"])
+        model.songLists = lists
+    }
+
+    private fun applyFields(restoredName: String?, rawSongs: Any?) {
         try {
-            // Set the guard before changing name: a name change is stored, and storing it
-            // unguarded would feed the snapshot straight back into Firestore before the songs
-            // have been restored.
             isRestoring.set(true)
-            name = snapshot.getString("name")!!
-            order = snapshot.getLong("order")
-            val newSongs =
-                rawSongs.map {
-                    @Suppress("UNCHECKED_CAST")
-                    JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
-                }
-            if (!sameSongs(songs, newSongs)) {
-                // Songs that did not change keep their instance, so a row or an editor holding
-                // one still holds a song in the list.
-                val kept = newSongs.map { new -> songs.firstOrNull { sameSong(it, new) } ?: new }
-                // A replaced or removed song can no longer be reached from its row to stop it.
-                songs.filter { old -> kept.none { it === old } && old.isPlaying }.forEach { it.stop() }
-                songs.replaceWith(kept)
-            }
+            if (restoredName != null) name = restoredName
+            if (rawSongs == null) return
+            restoreSongs((rawSongs as? List<*>).orEmpty().map {
+                @Suppress("UNCHECKED_CAST")
+                JsonSerializer.deserialize(JSONObject(it as Map<String, Any?>)) as PitchedSong
+            })
         } finally {
             isRestoring.set(false)
         }
+    }
+
+    /** Applies decoded songs without storing the snapshot back. */
+    internal fun restoreSongs(newSongs: List<PitchedSong>) {
+        val previous = songs.snapshot()
+        if (sameSongs(previous, newSongs)) return
+        if (previous.isEmpty()) {
+            songs.replaceWith(newSongs)
+            return
+        }
+
+        // Reuse the first unchanged instance even if an old list contains duplicate IDs.
+        val byId = previous.groupBy { it.id }
+        val kept = newSongs.map { new -> byId[new.id]?.firstOrNull { sameSong(it, new) } ?: new }
+
+        // Equality only compares IDs. A replacement with the same ID must still silence the
+        // old instance, which can no longer be reached from its row.
+        val retained = Collections.newSetFromMap(IdentityHashMap<PitchedSong, Boolean>())
+        retained.addAll(kept)
+        previous.filter { it !in retained && it.isPlaying }.forEach { it.stop() }
+        songs.replaceWith(kept)
     }
 
     private fun sameSong(
@@ -105,10 +154,14 @@ class SongList constructor() {
     private fun sameSongs(
         left: List<PitchedSong>,
         right: List<PitchedSong>,
-    ): Boolean = left.size == right.size && left.zip(right).all { sameSong(it.first, it.second) }
+    ): Boolean = left.size == right.size && left.indices.all { sameSong(left[it], right[it]) }
 
     fun sortSongs() {
-        songs.replaceWith(songs.sortedBy { it.name.lowercase() })
+        val current = songs
+        val sorted = current.sortedBy { it.name.lowercase() }
+        // PitchedSong equality uses IDs, which legacy songs can share.
+        if (sorted.indices.all { sorted[it] === current[it] }) return
+        current.replaceWith(sorted)
         changed()
     }
 
@@ -146,10 +199,12 @@ class SongList constructor() {
      * list once: a drag's drop.
      */
     fun reorder(order: List<String>) {
-        val byId = songs.associateBy { it.id }
+        val previous = songs.snapshot()
+        val byId = previous.associateBy { it.id }
         val placed = order.mapNotNull { byId[it] }
-        val next = placed + songs.filter { it !in placed }
-        if (next == songs.toList()) return
+        val placedIds = order.toHashSet()
+        val next = placed + previous.filter { it.id !in placedIds }
+        if (next == previous) return
         songs.replaceWith(next)
         changed()
     }
@@ -188,9 +243,7 @@ class SongList constructor() {
     /** Stores the list after a change made to one of its songs. */
     fun notifyOfChange() = changed()
 
-    private fun changed() {
-        if (!isRestoring.get()!! && this::id.isInitialized) storeValue()
-    }
+    private fun changed() = store(Change.SONGS)
 
     /**
      * Set once the list has been deleted. A stale holder — an editor opened on one of its songs,
@@ -207,6 +260,10 @@ class SongList constructor() {
         reference?.delete()
     }
 
+    /** A pending Undo must not restore one account's songs into another account. */
+    internal fun belongsTo(userRef: DocumentReference?): Boolean =
+        reference == userRef?.collection("songLists")?.document(id)
+
     /** Lets an undone delete write again. */
     fun undelete() {
         isDeleted = false
@@ -215,22 +272,156 @@ class SongList constructor() {
     /** Drops the list from this device without touching the server: it was never there. */
     fun discardLocally() {
         isDeleted = true
+        setParent(null)
         stopPlaying()
     }
 
-    fun storeValue() {
-        if (isDeleted || !this::id.isInitialized || !SongsModel.isInitialized) {
+    private enum class Change { CREATE, NAME, SONGS }
+
+    /** Creation, explicit account seeding and Undo supply all required fields. */
+    fun storeValue() = store(Change.CREATE)
+
+    /** The model stores the entire local map once after ordering all the lists. */
+    internal fun storeOrder(index: Long) {
+        order = index
+        if (!isDeleted) reference?.update("order", index)
+    }
+
+    private fun serializedSongs() = songs.map { JsonSerializer.serialize(it).toMap() }
+
+    private fun fields() = mutableMapOf<String, Any>("name" to name, "songs" to serializedSongs()).apply {
+        order?.let { put("order", it) }
+    }
+
+    private fun store(change: Change) {
+        if (isRestoring.get() == true || isDeleted || !this::id.isInitialized || !SongsModel.isInitialized) return
+        val model = SongsModel.get()
+        model.songLists = model.songLists + (id to this)
+        val document = reference ?: return
+        if (change == Change.CREATE) {
+            document.set(fields(), SetOptions.merge())
             return
         }
-        SongsModel.get().songLists = SongsModel.get().songLists + (id to this)
-        val dict =
-            mutableMapOf<String, Any>(
-                "name" to name,
-                "songs" to songs.map { JsonSerializer.serialize(it).toMap() },
-            )
-        // Left out rather than written as null: the write is a merge, and an older app version
-        // that stores only {name, songs} must not be able to erase an order this one set.
-        order?.let { dict["order"] = it }
-        reference?.set(dict, SetOptions.merge())
+
+        // An update preserves independent edits and cannot revive a deleted custom list.
+        val patch = if (change == Change.NAME) mapOf("name" to name) else mapOf("songs" to serializedSongs())
+        homeEdits?.let { return it.enqueue(patch) }
+        document.update(patch)
+    }
+}
+
+/**
+ * Unlike a custom list, My Songs has to work even if its document is missing. Serialize
+ * its writes so a slow create cannot race a later edit. Only the fields the user changed
+ * are kept until acknowledged, scoped to this owner, including across an offline restart.
+ * Firestore delivers these completions on the main thread.
+ */
+private class HomeEdits(
+    private val document: DocumentReference,
+    owner: String,
+    private val onRejected: (Map<String, Any?>) -> Unit,
+) {
+    // A local Firestore echo is not a rollback target. This state lives only for this attachment.
+    private var confirmationVersion = 0L
+    var confirmed: Map<String, Any?> = emptyMap()
+        set(value) {
+            field = value
+            confirmationVersion++
+        }
+    private val key = "depollsoft.pitchperfect.PendingHome.$owner"
+    var pending = Preferences.get<String?>(key)?.let { JSONObject(it).toMap() }.orEmpty()
+        private set
+    private var busy = false
+    private var stopped = false
+    private var retryDelay = 1_000L
+
+    fun stop() {
+        stopped = true
+        // An explicit account disconnect or seed supersedes this queue. A process
+        // exit doesn't call stop, so the same owner can resume after a restart.
+        if (pending.isNotEmpty()) {
+            pending = emptyMap()
+            save()
+        }
+    }
+
+    fun enqueue(patch: Map<String, Any>) {
+        pending = pending + patch
+        save()
+        flush()
+    }
+
+    private fun save() {
+        Preferences.set(key, if (pending.isEmpty()) null else JSONObject(pending).toString())
+    }
+
+    private fun Task<*>.writeError() =
+        if (isCanceled) FirebaseFirestoreException.Code.CANCELLED else (exception as? FirebaseFirestoreException)?.code
+
+    fun flush() {
+        if (busy || stopped || pending.isEmpty()) return
+        busy = true
+        val sent = pending
+        document.update(sent).addOnCompleteListener { result ->
+            if (stopped) return@addOnCompleteListener
+            if (result.writeError() != FirebaseFirestoreException.Code.NOT_FOUND) {
+                finish(sent, result)
+                return@addOnCompleteListener
+            }
+
+            // Recheck existence atomically. Another device may have created the document
+            // while we were offline. Never seed it with the previous owner's values.
+            val latest = pending
+            val empty = mapOf("name" to "Default", "songs" to emptyList<Any>())
+            val initial = empty + latest
+            val version = confirmationVersion
+            // Firestore may retry this block on a worker. Only hand its last successful
+            // read back to the main thread, even if the subsequent write was denied.
+            val observed = AtomicReference<DocumentSnapshot>()
+            document.firestore.runTransaction { tx ->
+                val snapshot = tx.get(document)
+                observed.set(snapshot)
+                if (snapshot.exists()) tx.update(document, latest) else tx.set(document, initial)
+            }.addOnCompleteListener { completed ->
+                if (!stopped && confirmationVersion == version) {
+                    observed.get()?.let { confirmed = empty + it.data.orEmpty() }
+                }
+                finish(latest, completed)
+            }
+        }
+    }
+
+    private fun finish(sent: Map<String, Any?>, result: Task<*>) {
+        if (stopped) return
+        when (result.writeError()) {
+            FirebaseFirestoreException.Code.ABORTED,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
+            FirebaseFirestoreException.Code.INTERNAL,
+            FirebaseFirestoreException.Code.UNKNOWN,
+            FirebaseFirestoreException.Code.CANCELLED,
+            -> {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    busy = false
+                    flush()
+                }, retryDelay)
+                retryDelay = minOf(retryDelay * 2, 60_000L)
+                return
+            }
+            else -> Unit
+        }
+        retryDelay = 1_000L
+        pending = pending.filter { (field, value) -> sent[field] != value }
+        save()
+        if (result.isSuccessful) {
+            // A newer edit can be queued before this write's server snapshot arrives.
+            confirmed = confirmed + sent
+        } else {
+            val rollback = confirmed.filterKeys { it in sent && it !in pending }
+            if (rollback.isNotEmpty()) onRejected(rollback)
+        }
+        busy = false
+        flush()
     }
 }

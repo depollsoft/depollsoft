@@ -174,6 +174,32 @@ class GitPlanTests(GitFixture, unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_only_android_needs_rgb_conversion_after_capture(self):
+        for platform in ('ios', 'android'):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as folder:
+                dest = Path(folder) / 'capture'
+                path = dest / 'test.png'
+
+                original = Path(folder) / 'original.png'
+                mode = 'RGB' if platform == 'ios' else 'RGBA'
+                Image.new(mode, (32, 48), 'red').save(original, compress_level=0)
+
+                def native(*args):
+                    path.write_bytes(original.read_bytes())
+
+                args = ['capture.py', '--app', 'tagmaster', '--platform', platform, '--output', str(dest)]
+                with patch.object(sys, 'argv', args), patch.object(capture, platform, native), \
+                        patch.object(capture, 'git', return_value='head'), \
+                        patch.object(capture, 'fingerprint', return_value='source'), \
+                        patch.object(capture, 'validate', return_value={}) as validate:
+                    capture.main()
+                validate.assert_called_once_with('tagmaster', platform, dest.resolve())
+                with Image.open(path) as image:
+                    self.assertEqual(image.mode, 'RGB')
+                    self.assertEqual(image.getpixel((0, 0)), (255, 0, 0))
+                if platform == 'ios':
+                    self.assertEqual(path.read_bytes(), original.read_bytes())
+
     def test_runtime_stays_within_selected_xcode_sdk(self):
         runtimes = [{'name': 'iOS ' + version, 'version': version, 'identifier': version, 'isAvailable': True}
                     for version in ['26.0', '26.2', '26.4']]

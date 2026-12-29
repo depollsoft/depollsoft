@@ -177,6 +177,15 @@ Android CI, iOS CI and PR Preview first run `scripts/ci/changed_apps.py` to deci
 
 ## Checks
 
+For quick feedback while editing iOS screenshot export, run the mocked capture tours and the cross-platform PNG conversion check from the repo root. Use `-k` with a test class or method name to focus on a different change. Check the test count because an unmatched filter can pass with zero tests.
+
+```sh
+.venv-release/bin/python -m unittest discover -s scripts/release/tests -v \
+  -k IOSCaptureTests -k test_only_android_needs_rgb_conversion_after_capture
+```
+
+Keep the full checks for final verification. They include the process cleanup and timeout tests.
+
 ```sh
 .venv-release/bin/python -m unittest discover -s scripts/release/tests -v
 python3 scripts/release/release.py validate

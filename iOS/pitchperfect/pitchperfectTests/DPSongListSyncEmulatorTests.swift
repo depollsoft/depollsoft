@@ -226,6 +226,359 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         XCTAssertEqual(order(awaitList(list.id) { $0.exists }), 1)
     }
 
+    func testOfflineRenameReorderAndSongEditPreserveOtherDevicesFields() throws {
+        let first = try XCTUnwrap(model.createList(named: "First"))
+        let second = try XCTUnwrap(model.createList(named: "Second"))
+        awaitList(first.id) { $0.exists }
+        awaitList(second.id) { $0.exists }
+        let store = localDoc.firestore
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        write(first.id, ["songs": [DPJsonSerializer.serialize(song("Remote"))]])
+        write(second.id, ["name": "Remote name"])
+        XCTAssertTrue(model.renameList(first, to: "Renamed"))
+        XCTAssertTrue(model.reorderLists([second.id, first.id]))
+        second.songs = [song("Local")]
+        second.storeValue()
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        awaitError("flush offline edits") { store.waitForPendingWrites(completion: $0) }
+
+        let a = awaitList(first.id) { $0.exists }
+        let b = awaitList(second.id) { $0.exists }
+        XCTAssertEqual(titles(a), ["Remote"])
+        XCTAssertEqual(a?.get("name") as? String, "Renamed")
+        XCTAssertEqual(order(a), 1)
+        XCTAssertEqual(b?.get("name") as? String, "Remote name")
+        XCTAssertEqual(titles(b), ["Local"])
+        XCTAssertEqual(order(b), 0)
+    }
+
+    func testStaleEditsDoNotRecreateADeletedList() throws {
+        let list = try XCTUnwrap(model.createList(named: "Going away"))
+        awaitList(list.id) { $0.exists }
+        let store = localDoc.firestore
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        awaitError("delete on the other device") {
+            self.remoteDoc.collection("songLists").document(list.id).delete(completion: $0)
+        }
+        XCTAssertTrue(model.renameList(list, to: "Stale"))
+        XCTAssertTrue(model.reorderLists([list.id]))
+        list.songs = [song("Late")]
+        list.storeValue()
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        awaitError("flush offline edits") { store.waitForPendingWrites(completion: $0) }
+
+        let stored = awaitList(list.id) { _ in true }
+        XCTAssertFalse(try XCTUnwrap(stored).exists)
+        spinUntil("the deleted list to go away") { self.model.songLists[list.id] == nil }
+    }
+
+    func testDeletedDefaultIsReplacedLocallyUntilEdited() throws {
+        let other = try XCTUnwrap(model.createList(named: "Keep me"))
+        let old = model.defaultSongList
+        old.songs = [song("Old")]
+        old.storeValue()
+        awaitList(old.id) { self.titles($0) == ["Old"] }
+        awaitError("remove the home document from the other device") {
+            self.remoteDoc.collection("songLists").document(old.id).delete(completion: $0)
+        }
+        spinUntil("discard the original home list") { old.isDeleted }
+        let replacement = try XCTUnwrap(model.songLists[DPSongsModel.defaultListId])
+        XCTAssertTrue(model.currentList === replacement)
+        XCTAssertTrue(replacement.songs.isEmpty)
+        XCTAssertTrue(model.songLists[other.id] === other)
+        old.storeValue()
+        awaitError("flush local changes") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertFalse(try XCTUnwrap(awaitList(old.id) { _ in true }).exists)
+
+        replacement.songs = [song("New")]
+        replacement.storeValue()
+        let restored = awaitList(replacement.id) { self.titles($0) == ["New"] }
+        XCTAssertEqual(restored?.get("name") as? String, "Default")
+    }
+
+    func testRapidSignOutCannotReplayAnEditOverANewerRemoteSong() {
+        let home = model.defaultSongList
+        home.addSong(song("First"))
+        home.storeValue()
+        model.detachFromFirestore() // The completion is still enqueued on the main thread.
+        awaitError("let the original write land") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        write(home.id, ["songs": [DPJsonSerializer.serialize(song("Newer"))]])
+        model.attachToFirestore(userDoc: localDoc, store: false)
+        awaitError("flush local writes") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertEqual(titles(awaitList(home.id) { $0.exists }), ["Newer"])
+        spinUntil("receive the other device's song", timeout: 3) { self.model.defaultSongList.songs.first?.name == "Newer" }
+    }
+
+    func testExplicitSeedSupersedesAnOldQueue() {
+        model.detachFromFirestore()
+        let key = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
+        UserDefaults.standard.set(["name": "Stale"], forKey: key)
+        model.defaultSongList.name = "Explicit"
+        model.attachToFirestore(userDoc: localDoc, store: true)
+        awaitError("flush explicit seed") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertEqual(awaitList("default") { $0.exists }?.get("name") as? String, "Explicit")
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+    }
+
+    func testMetadataOnlySeedAcknowledgementEnablesRollbackWithoutRepublishingTheList() {
+        let store = localDoc.firestore
+        model.detachFromFirestore()
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        let home = model.defaultSongList
+        home.name = "Seed"
+        model.attachToFirestore(userDoc: localDoc, store: true)
+        // Keep the real seed listener, but send the next edit to a denied emulator path.
+        let denied = store.document("denied/fixture")
+        home.setParent(userRef: denied)
+
+        var sawPending = false
+        var acknowledged = false
+        let listener = localDoc.collection("songLists").addSnapshotListener(includeMetadataChanges: true) { snapshot, _ in
+            guard let snapshot, let seed = snapshot.documentChanges(includeMetadataChanges: true).first(where: {
+                $0.document.get("name") as? String == "Seed"
+            }) else { return }
+            if seed.document.metadata.hasPendingWrites {
+                sawPending = true
+            } else if sawPending, snapshot.documentChanges.isEmpty {
+                acknowledged = true
+            }
+        }
+        defer { listener.remove() }
+        spinUntil("the pending seed") { sawPending }
+        UserDefaults.standard.removeObject(forKey: DPSongsModel.songListsKey)
+        let observer = NotificationCenter.default.addObserver(forName: .songsChanged, object: model, queue: nil) { _ in
+            XCTFail("a metadata-only acknowledgement should not republish the list")
+        }
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        spinUntil("a metadata-only acknowledgement") { acknowledged }
+        NotificationCenter.default.removeObserver(observer)
+        XCTAssertNil(UserDefaults.standard.object(forKey: DPSongsModel.songListsKey))
+
+        XCTAssertTrue(model.renameList(home, to: "Rejected"))
+        spinUntil("the rejected edit to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(home.name, "Seed")
+        XCTAssertEqual(DPSongsModel().defaultSongList.name, "Seed")
+    }
+
+    func testPermanentlyRejectedWriteStopsMaskingRemoteFields() {
+        // This demo-only path is intentionally outside the emulator's allowed user tree.
+        let denied = localDoc.firestore.document("denied/fixture")
+        let key = "depollsoft.pitchperfect.PendingHome.\(denied.path)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        model.defaultSongList.setParent(userRef: denied)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Rejected"))
+        spinUntil("discard a denied write", timeout: 3) { UserDefaults.standard.object(forKey: key) == nil }
+        write("default", ["name": "Remote"])
+        spinUntil("accept the remote name", timeout: 3) { self.model.defaultSongList.name == "Remote" }
+    }
+
+    func testRejectedRenameRestoresTheLastSnapshotToMemoryAndDisk() throws {
+        let before = try XCTUnwrap(awaitList("default") { $0.exists })
+        write("default", ["name": "Remote", "songs": [DPJsonSerializer.serialize(song("Encore"))]])
+        let latest = try XCTUnwrap(awaitList("default") { $0.get("name") as? String == "Remote" })
+        // Drive the order explicitly. The emulator rejects this write while no live
+        // listener can deliver another snapshot to accidentally repair the list.
+        model.detachFromFirestore()
+        let denied = localDoc.firestore.document("denied/fixture")
+        let home = model.defaultSongList
+        home.setParent(userRef: denied)
+        XCTAssertTrue(model.renameList(home, to: "Rejected"))
+        home.restore(snapshot: before)
+        home.restore(snapshot: latest)
+        XCTAssertEqual(home.name, "Rejected")
+        XCTAssertEqual(home.songs.map(\.name), ["Encore"])
+
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(home.name, "Remote")
+        let saved = DPSongsModel().defaultSongList
+        XCTAssertEqual(saved.name, "Remote")
+        XCTAssertEqual(saved.songs.map(\.name), ["Encore"])
+    }
+
+    func testRejectedSongEditRestoresTheSnapshotEvenIfHomeWasRemoved() throws {
+        let before = try XCTUnwrap(awaitList("default") { $0.exists })
+        model.detachFromFirestore()
+        let denied = localDoc.firestore.document("denied/fixture")
+        let home = model.defaultSongList
+        home.setParent(userRef: denied)
+        home.addSong(song("Rejected song"))
+        home.storeValue()
+        home.restore(snapshot: before)
+        home.restore(snapshot: nil)
+        XCTAssertEqual(home.songs.map(\.name), ["Rejected song"])
+
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertTrue(home.songs.isEmpty)
+        XCTAssertTrue(DPSongsModel().defaultSongList.songs.isEmpty)
+    }
+
+    func testFallbackCreationConfirmsTheFieldsNotInThePatchWithoutAListener() throws {
+        let owner = localDoc.collection("profiles").document("standalone")
+        let document = owner.collection("songLists").document("default")
+        defer { awaitError("clean up the standalone home") { document.delete(completion: $0) } }
+        let edits = HomeEdits(document: document, owner: owner.path) { _ in
+            XCTFail("The emulator permits creation under this owner")
+        }
+        // With no snapshot listener, only the transaction can replace this stale baseline.
+        edits.confirmed = ["name": "Before", "songs": [DPJsonSerializer.serialize(song("Old"))]]
+        edits.enqueue(["name": "Created"])
+        spinUntil("the fallback transaction to commit") { edits.pending.isEmpty }
+        XCTAssertEqual(edits.confirmed["name"] as? String, "Created")
+        XCTAssertTrue(try XCTUnwrap(edits.confirmed["songs"] as? [Any]).isEmpty)
+    }
+
+    func testFirstRejectedRenameAfterAConfirmedRemovalRestoresTheEmptyHome() {
+        let old = model.defaultSongList
+        let denied = localDoc.firestore.document("denied/fixture")
+        model.attachToFirestore(userDoc: denied, store: false)
+        model.replaceMissingHome()
+        XCTAssertTrue(old.isDeleted)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Rejected"))
+        spinUntil("the rejected overlay to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(model.defaultSongList.name, "Default")
+        XCTAssertEqual(DPSongsModel().defaultSongList.name, "Default")
+    }
+
+    func testFirstRenameAfterSigningInWithNoHomeDocumentCreatesACompleteOne() throws {
+        model.detachFromFirestore()
+        let home = model.defaultSongList
+        awaitError("clear the home document") {
+            self.remoteDoc.collection("songLists").document(home.id).delete(completion: $0)
+        }
+        let unsynced = try XCTUnwrap(model.createList(named: "Unsynced"))
+        model.attachToFirestore(userDoc: localDoc, store: false)
+        spinUntil("the first server snapshot") { self.model.songLists[unsynced.id] == nil }
+        XCTAssertFalse(try XCTUnwrap(awaitList(home.id) { _ in true }).exists)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Home"))
+        let updated = awaitList(home.id) { ($0.get("name") as? String) == "Home" }
+        XCTAssertEqual((updated?.get("songs") as? [Any])?.count, 0)
+    }
+
+    func testHomeDocumentRecreatedElsewhereKeepsSongsDuringAnOfflineRename() throws {
+        let original = model.defaultSongList
+        awaitError("clear the home document") {
+            self.remoteDoc.collection("songLists").document(original.id).delete(completion: $0)
+        }
+        spinUntil("the default to be removed") { original.isDeleted }
+        let store = localDoc.firestore
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        write(original.id, ["name": "Default", "songs": [DPJsonSerializer.serialize(song("New elsewhere"))]])
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Updated name"))
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        awaitError("flush offline edits") { store.waitForPendingWrites(completion: $0) }
+        let updated = awaitList(original.id) { $0.exists }
+        XCTAssertEqual(updated?.get("name") as? String, "Updated name")
+        XCTAssertEqual(titles(updated), ["New elsewhere"])
+    }
+
+    func testPendingNameOnAMissingHomeDoesNotKeepAnotherOwnersSongs() {
+        model.detachFromFirestore()
+        let key = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
+        UserDefaults.standard.set(["name": "Pending"], forKey: key)
+        let home = model.defaultSongList
+        home.addSong(song("Previous owner"))
+        home.setParent(userRef: localDoc)
+        home.restore(snapshot: nil)
+        XCTAssertEqual(home.name, "Pending")
+        XCTAssertTrue(home.songs.isEmpty)
+    }
+
+    func testExistingOwnerWithoutMySongsGetsNoPreviousOwnersSongsOrName() throws {
+        model.detachFromFirestore()
+        let previous = model.defaultSongList
+        previous.name = "Private"
+        previous.songs = [song("Private")]
+        previous.storeValue()
+        let local = try XCTUnwrap(model.createList(named: "Unsynced"))
+        let owner = localDoc.collection("profiles").document("other")
+        let home = remoteDoc.collection("profiles").document("other").collection("songLists").document("default")
+        defer { awaitError("remove test home") { home.delete(completion: $0) } }
+        model.attachToFirestore(userDoc: owner, store: false)
+        spinUntil("receive the new owner's first snapshot") { self.model.songLists[local.id] == nil }
+        XCTAssertTrue(previous.isDeleted)
+        XCTAssertEqual(model.defaultSongList.name, "Default")
+        XCTAssertTrue(model.defaultSongList.songs.isEmpty)
+        XCTAssertTrue(model.renameList(model.defaultSongList, to: "Home"))
+        spinUntil("the new owner's home to be stored") {
+            let stored: DocumentSnapshot? = self.awaitCallback("read home") { home.getDocument(source: .server, completion: $0) }
+            return (stored?.get("name") as? String) == "Home" && (stored?.get("songs") as? [Any])?.isEmpty == true
+        }
+    }
+
+    func testOfflineHomeEditsKeepTheNewestNameAndSongsAfterReconnect() throws {
+        try exerciseOfflineHomeEdits(reopen: false)
+    }
+
+    func testMissingHomeKeepsPendingChangesAcrossRelaunch() throws {
+        try exerciseOfflineHomeEdits(reopen: true)
+    }
+
+    private func exerciseOfflineHomeEdits(reopen: Bool) throws {
+        let original = model.defaultSongList
+        awaitError("remove home document") {
+            self.remoteDoc.collection("songLists").document(original.id).delete(completion: $0)
+        }
+        spinUntil("the original home to be discarded") { original.isDeleted }
+        let store = localDoc.firestore
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        let home = model.defaultSongList
+        XCTAssertTrue(model.renameList(home, to: "First"))
+        home.addSong(song("A"))
+        home.storeValue()
+        XCTAssertTrue(model.renameList(home, to: "Second"))
+        home.addSong(song("B"))
+        home.storeValue()
+        let pending = "depollsoft.pitchperfect.PendingHome.\(localDoc.path)"
+        if reopen {
+            // Restore the on-disk queue that would remain after a process exit without sign-out.
+            let onDisk = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: pending))
+            model.detachFromFirestore()
+            UserDefaults.standard.set(onDisk, forKey: pending)
+            model = DPSongsModel()
+        }
+        // A repeated attachment for this owner must also preserve the in-flight edit.
+        model.attachToFirestore(userDoc: localDoc, store: false)
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        let doc = awaitList(home.id) { ($0.get("name") as? String) == "Second" && self.titles($0) == ["A", "B"] }
+        XCTAssertTrue(try XCTUnwrap(doc).exists)
+        spinUntil("home edits to be acknowledged") { UserDefaults.standard.object(forKey: pending) == nil }
+        XCTAssertEqual(model.defaultSongList.songs.map(\.name), ["A", "B"])
+    }
+
+    func testReattachingStopsThePreviousOwnersSnapshotStream() {
+        // A second document tree under this test's uid simulates switching owners without
+        // querying any account outside the emulator user's security rules.
+        let nextOwner = localDoc.collection("profiles").document("next")
+        let marker = remoteDoc.collection("profiles").document("next").collection("songLists").document("marker")
+        defer { awaitError("clean up marker") { marker.delete(completion: $0) } }
+        model.attachToFirestore(userDoc: nextOwner, store: false)
+        write("old-owner", ["name": "Old owner", "songs": []])
+        awaitError("publish the new owner's list") {
+            marker.setData(["name": "Marker", "songs": []], completion: $0)
+        }
+        spinUntil("receive the new owner's list") { self.model.songLists["marker"] != nil }
+        XCTAssertNil(model.songLists["old-owner"])
+        XCTAssertNil(DPSongsModel().songLists["old-owner"])
+    }
+
+    func testDetachedListKeepsEditsLocal() throws {
+        let list = try XCTUnwrap(model.createList(named: "Local"))
+        awaitList(list.id) { $0.exists }
+        model.detachFromFirestore()
+        XCTAssertTrue(model.renameList(list, to: "Offline"))
+        awaitError("flush local changes") { self.localDoc.firestore.waitForPendingWrites(completion: $0) }
+        XCTAssertEqual(awaitList(list.id) { $0.exists }?.get("name") as? String, "Local")
+        XCTAssertEqual(DPSongsModel().songLists[list.id]?.name, "Offline")
+    }
+
     func testRemoteChangesUpdateTheLocalModel() {
         guard model != nil else { return }
         let local = try! XCTUnwrap(model.createList(named: "Saturday show"))

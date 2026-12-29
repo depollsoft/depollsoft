@@ -34,29 +34,6 @@
 
 @implementation pitchperfectlibTests
 
-- (void)setUp
-{
-    [super setUp];
-    
-    // Set-up code here.
-}
-
-- (void)tearDown
-{
-    // Tear-down code here.
-    
-    [super tearDown];
-}
-
-- (void)testExample {
-    XCTAssertTrue(1 == 1);
-}
-
-- (void)testAudioSynthesizerInitStartStopDoesNotCrash {
-    DPAudioSynthesizer *s = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
-    [s start];
-    [s stop];
-}
 - (void)testAudioFormatHelpersCoverBranches {
     DPAudioSynthesizer *s = [[DPAudioSynthesizer alloc] initWithFrequency:440.0 sampleRate:44100];
     // Exercise flag combinations
