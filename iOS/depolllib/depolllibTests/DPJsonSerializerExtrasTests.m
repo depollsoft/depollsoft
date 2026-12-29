@@ -32,6 +32,13 @@
 }
 @end
 
+@interface DPRangeHolder : NSObject
+@property NSRange selection;
+@end
+
+@implementation DPRangeHolder
+@end
+
 @interface DPJsonSerializerExtrasTests : XCTestCase
 @end
 
@@ -64,6 +71,16 @@
     NSDictionary *serialized = [DPJsonSerializer serialize:a];
     NumericHolderA *b = [DPJsonSerializer deserializeDictionary:serialized];
     STAssertEqualObjects(a, b, @"Numeric round-trip should match for all fields");
+}
+
+- (void)testBoxedStructKeepsItsBytesAfterSerialization {
+    DPRangeHolder *holder = [DPRangeHolder new];
+    holder.selection = NSMakeRange(17, 31);
+    NSDictionary *serialized = [DPJsonSerializer serialize:holder];
+    holder.selection = NSMakeRange(0, 1);
+    NSDictionary *updated = [DPJsonSerializer serialize:holder];
+    XCTAssertEqualObjects(serialized[@"Selection"][@"Value"], [NSValue valueWithRange:NSMakeRange(17, 31)]);
+    XCTAssertEqualObjects(updated[@"Selection"][@"Value"], [NSValue valueWithRange:NSMakeRange(0, 1)]);
 }
 
 - (void)testClassAliasAndResolution {
