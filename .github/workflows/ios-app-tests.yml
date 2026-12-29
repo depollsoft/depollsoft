@@ -36,6 +36,11 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
+      # Reserve 2m for shutdown, 3m for verification, 2m for coverage
+      # and 1m for diagnostics. Setup and any retry share the rest.
+      - name: Set native test deadline
+        working-directory: .
+        run: echo "IOS_NATIVE_DEADLINE=$(( $(date +%s) + (45 - 8) * 60 ))" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -390,6 +395,11 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
+      # Reserve 2m for shutdown, 3m for verification, 2m for coverage
+      # and 1m for diagnostics. Setup and any retry share the rest.
+      - name: Set native test deadline
+        working-directory: .
+        run: echo "IOS_NATIVE_DEADLINE=$(( $(date +%s) + (25 - 8) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

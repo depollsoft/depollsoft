@@ -19,6 +19,46 @@ HOSTED = {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'}
 DEVICE = '12345678-1234-1234-1234-123456789ABC'
 
 
+class JobDeadlineTests(unittest.TestCase):
+    def run_suites(self, seconds, stall):
+        # Use a separate process so a real timer cannot affect the test runner.
+        code = """
+import os, sys, time
+from unittest.mock import patch
+import ios_suites
+deadline, stall = sys.argv[1:]
+sys.argv = ['ios_suites.py', 'run', 'tagmaster', 'platform=iOS Simulator,id=fake']
+def attempt(*args, **kwargs):
+    print('attempt', flush=True)
+    if stall == 'first' or run.call_count == 2:
+        time.sleep(2)
+    return ios_suites.ios_run.NEVER_STARTED
+def shutdown(*args, **kwargs):
+    if stall == 'restart':
+        time.sleep(2)
+with patch('ios_suites.command', return_value=['fake']), patch('ios_suites.shutil.rmtree'):
+    with patch('ios_suites.ios_simulator.shutdown', side_effect=shutdown), patch('ios_suites.ios_run.run', side_effect=attempt) as run:
+        os.environ['IOS_NATIVE_DEADLINE'] = str(time.time() + float(deadline))
+        raise SystemExit(ios_suites.main())
+"""
+        return subprocess.run([sys.executable, '-B', '-c', code, str(seconds), stall],
+                              cwd=CI, capture_output=True, text=True, timeout=6)
+
+    def test_expired_job_never_starts_xcode(self):
+        result = self.run_suites(-1, 'none')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('native test deadline', result.stderr)
+        self.assertNotIn('attempt', result.stdout)
+
+    def test_one_deadline_covers_initial_launch_restart_and_retry(self):
+        for stall, attempts in [('first', 1), ('restart', 1), ('second', 2)]:
+            with self.subTest(stall=stall):
+                result = self.run_suites(.2, stall)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('native test deadline', result.stderr)
+                self.assertEqual(result.stdout.count('attempt'), attempts)
+
+
 class HostedRunnerTests(unittest.TestCase):
     def run_fake(self, script, environment=HOSTED):
         output = io.StringIO()

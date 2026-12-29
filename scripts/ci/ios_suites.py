@@ -139,6 +139,27 @@ def summarize(directory, expected):
     return '\n'.join(rows) + '\n', errors
 
 
+def arm_native_deadline():
+    """One CLI process per suite. Include boot, both attempts and any restart."""
+    import signal
+    import time
+
+    deadline = os.environ.get('IOS_NATIVE_DEADLINE')
+    if not deadline:
+        return
+
+    def expired(*_):
+        # SystemExit unwinds ios_run's child cleanup and cannot be mistaken
+        # for a recoverable simulator shutdown error or a startup failure.
+        raise SystemExit('::error::iOS native test deadline reached. Reserving time for cleanup and reporting.')
+
+    remaining = float(deadline) - time.time()
+    if remaining <= 0:
+        expired()
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -155,6 +176,9 @@ def main():
     summary = sub.add_parser('summarize')
     summary.add_argument('directory', type=Path)
     args = parser.parse_args()
+    if args.action == 'run':
+        arm_native_deadline()
+
     if args.action == 'matrix':
         print(json.dumps(matrix(args.extended, args.app)))
         return 0
