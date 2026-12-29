@@ -89,9 +89,10 @@ the existing repository public:
 
 ## GitHub-hosted runners and public pull requests
 
-All workflows use GitHub-hosted runners: `ubuntu-latest` for Android, API,
-uploads, and metadata; `macos-latest` for iOS builds, signing, and screenshots;
-and `windows-latest` for the manual Windows smoke check. Android screenshots
+All workflows use GitHub-hosted runners. Android, API, uploads and metadata
+use `ubuntu-latest`. iOS builds, tests and screenshots use `xcode-27` with
+Xcode 27.1 selected. The separate production signing provisioning job uses
+`macos-latest`. The manual runner checks also cover Windows. Android screenshots
 use Linux with KVM. Each job gets a fresh machine. Signing and deployment
 credentials remain in GitHub Actions secrets.
 

@@ -12,12 +12,13 @@ def forbidden(path: str) -> bool:
     name = PurePosixPath(path).name.lower()
     return (
         name == 'fabric.properties'
+        or path.startswith(('build/release/', '.venv-release/'))
         or path.startswith('CloudCode/') and path.endswith('/config/global.json')
         or path.startswith('Firebase/') and name in {'allusers', 'users.json', 'users.csv'}
         or name == '.env'
         or name.startswith('.env.') and name != '.env.example'
         or any(fnmatchcase(name, pattern) for pattern in (
-            '*.jks', '*.keystore', '*.p12', '*.pfx', '*.p8', '*.mobileprovision',
+            '*.jks', '*.keystore', '*.p12', '*.pfx', '*.p8', '*.pem', '*.mobileprovision',
             '*service-account*.json', '*service_account*.json',
         ))
     )

@@ -22,8 +22,13 @@
       "iOS/pitchperfect",
       "Android/PitchPerfect",
       "Android/PitchPerfectWear",
-      "Firebase/pitchperfect"
+      "Firebase/pitchperfect",
+      "shared/pitchperfect"
     ],
+    "android_changelog": {
+      "file": "Android/PitchPerfect/src/main/res/values/versionstrings.xml",
+      "version_key": "app_version"
+    },
     "baseline": {
       "ios": "2.0.3",
       "android": "4.0.0"
@@ -73,6 +78,10 @@
       "Android/TagMaster",
       "Firebase/tagmaster"
     ],
+    "android_changelog": {
+      "file": "Android/TagMaster/src/main/res/values/versionStrings.xml",
+      "version_key": "VersionNumber"
+    },
     "baseline": {
       "ios": "2.0.2",
       "android": "5.2.1"

@@ -1,0 +1,194 @@
+{
+  "schema": 1,
+  "description": "Repeatable, editable project-level evaluations converted from recurring agent failures in this repository. Each case maps to repo-local evidence (commits, PRs, docs, or tool contracts) and runs real tools against deterministic fixtures or the repository tree.",
+  "cases": [
+    {
+      "id": "ios-capture-skips-duo-only-runtime",
+      "category": "ios-tooling",
+      "severity": "high",
+      "evidence": "PR #98 (3f4e455e) introduced Xcode 27.1 with iPhone Duo's iOS 27.1 runtime whose only supportedDeviceType is iPhone Duo; capture.py::ios_runtime ignored supportedDeviceTypes and selected iOS 27.1 for iPhone 17 Pro Max / iPad Pro 13-inch (M5).",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_release.CaptureTests.test_runtime_must_support_both_capture_devices"
+        ]
+      }
+    },
+    {
+      "id": "ios-simulator-avoids-duo-only-runtime-by-default",
+      "category": "ios-tooling",
+      "severity": "high",
+      "evidence": "PR #98 (3f4e455e) and docs/iphone-duo.md note that 9 Pitch Perfect hosted tests and 1 Tag Master test fail on closed iPhone Duo; ios_simulator.py ranked runtimes purely by version and picked the Duo-only iOS 27.1 runtime locally when IOS_SIMULATOR_VERSION was unset.",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_ios_simulator.SimulatorCleanupTests.test_device_specific_and_duo_only_runtimes_are_skipped",
+          "test_ios_simulator.SimulatorCleanupTests.test_template_runtime_prefers_standard_phone_unless_duo_requested",
+          "test_ios_simulator.SimulatorCleanupTests.test_device_rank_prefers_compact_models"
+        ]
+      }
+    },
+    {
+      "id": "release-validate-catches-android-changelog-drift",
+      "category": "release-tooling",
+      "severity": "high",
+      "evidence": "prepare-release/SKILL.md and docs/releases.md require Android versionstrings.xml / versionStrings.xml and the top Changelog entry to match releases/<app>/release.json; release.py validate did not enforce this.",
+      "kind": "release_android_changelog_sync",
+      "params": {
+        "app": "pitchperfect",
+        "xml_relpath": "Android/PitchPerfect/src/main/res/values/versionstrings.xml",
+        "version_key": "app_version",
+        "old_version": "5.2.3",
+        "new_version": "5.2.4",
+        "build": 1800000000
+      }
+    },
+    {
+      "id": "release-prepare-captures-shared-ios-and-pitchperfect-assets",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "PR #85 (e06d4ad3) added shared/pitchperfect and PR #89 (9cdc5f75) added shared review prompts. Commit 973ec706 retired CloudCode. release.py/apps.json omitted shared/pitchperfect and iOS/shared from changes.md evidence and kept retired CloudCode.",
+      "kind": "release_evidence_paths",
+      "params": {
+        "app": "pitchperfect",
+        "tracked_files": [
+          "shared/pitchperfect/instrument-tuning.json"
+        ],
+        "retired_paths": [
+          "CloudCode"
+        ],
+        "shared_files": [
+          "iOS/shared/ReviewPrompt.swift"
+        ]
+      }
+    },
+    {
+      "id": "release-validate-checks-wear-notes-constraints",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "PR #62 (2c93a61e) and PR #97 (fac3c266) export apps.json wear.notes to Play's wear:production track, subject to Play's 500-char non-placeholder limit; release.py validate skipped wear.notes.",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_release.PlanTests.test_validate_checks_wear_notes_even_without_a_plan"
+        ]
+      }
+    },
+    {
+      "id": "review-module-imports-without-optional-certifi",
+      "category": "release-tooling",
+      "severity": "medium",
+      "evidence": "Running python3 -m unittest discover -s scripts/release/tests with stock macOS Python failed 2 tests because review.py imported certifi eagerly at top level even for offline HTML/gallery paths.",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_release.ExpandedCaptureTests.test_play_baseline_only_collects_screenshots"
+        ]
+      }
+    },
+    {
+      "id": "sensitive-files-guard-catches-leaks-and-generated-release-media",
+      "category": "repo-hygiene",
+      "severity": "high",
+      "evidence": "Commit cfdae998, PR #42 (fc346074), PR #54 (fdd47bf2), and docs/releases.md prohibit tracked credentials, user exports, and generated release media/venvs; check_sensitive_files.py had no tests and missed .pem keys and build/release or .venv-release commits.",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_sensitive_files.SensitiveFilesTests.test_blocks_credentials_exports_and_generated_release_dirs",
+          "test_sensitive_files.SensitiveFilesTests.test_allows_public_development_and_client_configs"
+        ]
+      }
+    },
+    {
+      "id": "docs-guidance-freshness-matches-current-ci-and-agent-setup",
+      "category": "guidance",
+      "severity": "medium",
+      "evidence": "PR #98 (3f4e455e) moved iOS builds to xcode-27. docs/public-repository.md still named macos-latest at 59d44807. Compare it with the iOS test workflow.",
+      "kind": "repo_invariant",
+      "params": {
+        "rule": "docs_guidance_freshness"
+      }
+    },
+    {
+      "id": "ios-spm-alignment-and-firebaseui-floor",
+      "category": "repo-invariants",
+      "severity": "high",
+      "evidence": "PR #91 (f73ac5da) and AGENTS.md require FirebaseUI-iOS >= 16.2.0 (Mac sign-in crash fix #1397) and aligned shared SPM versions across pitchperfect and tagmaster.",
+      "kind": "repo_invariant",
+      "params": {
+        "rule": "ios_spm_alignment_and_floor",
+        "mutations": [
+          {
+            "file": "iOS/tagmaster/tagmaster.xcodeproj/project.pbxproj",
+            "pattern": "(\"FirebaseUI-iOS\" \\*/\\s*=\\s*\\{[^}]+minimumVersion\\s*=\\s*)[\\d.]+",
+            "replacement": "\\g<1>16.1.0",
+            "expect": "must be at least"
+          },
+          {
+            "file": "iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj",
+            "pattern": "(\"firebase-ios-sdk\" \\*/\\s*=\\s*\\{[^}]+minimumVersion\\s*=\\s*)[\\d.]+",
+            "replacement": "\\g<1>0.0.1",
+            "expect": "firebase-ios-sdk differs"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ios-swift-debug-flag-and-no-uiscreen-main",
+      "category": "repo-invariants",
+      "severity": "high",
+      "evidence": "PR #76 (a5c11c24) fixed missing DEBUG compilation condition in Pitch Perfect Swift builds; PR #98 (3f4e455e) and docs/iphone-duo.md ban UIScreen.main outside AdBanner.swift.",
+      "kind": "repo_invariant",
+      "params": {
+        "rule": "ios_swift_debug_and_duo_rules",
+        "mutations": [
+          {
+            "file": "iOS/pitchperfect/pitchperfect.xcodeproj/project.pbxproj",
+            "pattern": "(SWIFT_ACTIVE_COMPILATION_CONDITIONS\\s*=[^;]*)\\bDEBUG\\b",
+            "replacement": "\\g<1>",
+            "expect": "missing the Swift DEBUG condition"
+          },
+          {
+            "file": "iOS/tagmaster/tagmaster/TMShell.swift",
+            "append": "\nlet _evalScale = UIScreen.main.scale\n",
+            "expect": "UIScreen.main"
+          }
+        ]
+      }
+    },
+    {
+      "id": "android-shared-auth-dependency-alignment",
+      "category": "repo-invariants",
+      "severity": "medium",
+      "evidence": "PR #67 (fb13cb6f) fixed Google Sign-In NoClassDefFoundError caused by play-services-auth/firebase-ui-auth mismatch across Android apps.",
+      "kind": "repo_invariant",
+      "params": {
+        "rule": "android_auth_deps_aligned",
+        "mutations": [
+          {
+            "file": "Android/TagMaster/build.gradle",
+            "pattern": "play-services-auth:[\\d.]+",
+            "replacement": "play-services-auth:0.0.1",
+            "expect": "play-services-auth differs"
+          }
+        ]
+      }
+    },
+    {
+      "id": "changed-apps-selector-boundary-safety",
+      "category": "ci-tooling",
+      "severity": "high",
+      "evidence": "PR #71 (dfc14cd9) and PR #85 (e06d4ad3) established app/shared prefix boundaries and 300-file compare fallback in scripts/ci/changed_apps.py.",
+      "kind": "unittest",
+      "params": {
+        "tests": [
+          "test_changed_apps.SelectionTests.test_app_owned_paths_select_only_that_app_on_that_platform",
+          "test_changed_apps.SelectionTests.test_pitch_perfects_shared_sound_files_select_pitch_perfect_on_both_platforms",
+          "test_changed_apps.SelectionTests.test_shared_code_selects_every_app_on_its_platform_and_marks_it_shared",
+          "test_changed_apps.SelectionTests.test_prefixes_do_not_bleed_into_similarly_named_modules",
+          "test_changed_apps.EventTests.test_a_possibly_truncated_compare_selects_everything"
+        ]
+      }
+    }
+  ]
+}

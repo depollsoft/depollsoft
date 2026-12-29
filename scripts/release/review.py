@@ -10,7 +10,6 @@ from pathlib import Path
 import ssl
 from urllib.request import urlopen
 
-import certifi
 from PIL import Image, ImageDraw
 from release import APPS, write_json
 
@@ -30,6 +29,7 @@ class PlayScreenshots(HTMLParser):
 
 def fetch(url):
     # Self-hosted Python installations may not have a system CA bundle.
+    import certifi
     context = ssl.create_default_context(cafile=certifi.where())
     with urlopen(url, timeout=60, context=context) as response:
         return response.read()
