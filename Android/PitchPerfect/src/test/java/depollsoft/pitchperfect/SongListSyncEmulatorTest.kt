@@ -10,8 +10,11 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.MetadataChanges
 import depollsoft.lib.activity.RichApplication
 import depollsoft.lib.json.JsonSerializer
+import depollsoft.lib.state.SnapshotNotifications
+import depollsoft.lib.state.watchState
 import depollsoft.lib.toMap
 import depollsoft.lib.util.Preferences
 import depollsoft.pitchperfect.lib.Key
@@ -317,6 +320,54 @@ class SongListSyncEmulatorTest {
         await(localStore!!.waitForPendingWrites())
         assertEquals("Explicit", remoteLists().getValue(SongsModel.DEFAULT_ID)["name"])
         assertNull(Preferences.get<String?>(key))
+    }
+
+    @Test
+    fun metadataOnlySeedAcknowledgementEnablesRollbackWithoutRepublishingTheList() {
+        val store = localStore!!
+        val owner = store.document("users/$uid")
+        model.detachFromFirestore()
+        await(store.disableNetwork())
+        val home = model.defaultSongList
+        home.name = "Seed"
+        model.attachToFirestore(owner, uid, store = true)
+        // Keep the real seed listener, but send the next edit to a denied emulator path.
+        val denied = store.document("denied/fixture")
+        home.setParent(denied)
+
+        var sawPending = false
+        var acknowledged = false
+        val listener = owner.collection("songLists").addSnapshotListener(MetadataChanges.INCLUDE) { snap, _ ->
+            val seed = snap?.getDocumentChanges(MetadataChanges.INCLUDE)?.firstOrNull {
+                it.document.getString("name") == "Seed"
+            } ?: return@addSnapshotListener
+            if (seed.document.metadata.hasPendingWrites()) sawPending = true
+            else if (sawPending && snap.documentChanges.isEmpty()) acknowledged = true
+        }
+        try {
+            pumpUntil("the pending seed") { sawPending }
+            SnapshotNotifications.flush()
+            var changes = 0
+            val watch = watchState(read = {
+                model.trackLists()
+                Preferences.get<Any>("depollsoft.pitchperfect.SongLists")
+            }) { changes++ }
+            try {
+                await(store.enableNetwork())
+                pumpUntil("a metadata-only acknowledgement") { acknowledged }
+                SnapshotNotifications.flush()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals("no list notification or preference rewrite", 0, changes)
+            } finally {
+                watch.stop()
+            }
+        } finally {
+            listener.remove()
+        }
+
+        model.renameList(SongsModel.DEFAULT_ID, "Rejected")
+        pumpUntil("the rejected edit to clear") { !home.hasPendingHomeEdits() }
+        assertEquals("Seed", home.name)
     }
 
     @Test

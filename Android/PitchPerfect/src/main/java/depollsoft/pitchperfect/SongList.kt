@@ -89,13 +89,14 @@ class SongList constructor() {
     }
 
     /** A missing home snapshot has neutral defaults for fields this owner hasn't edited. */
-    fun restore(snapshot: DocumentSnapshot?) {
+    fun restore(snapshot: DocumentSnapshot?, metadataOnly: Boolean = false) {
         val remoteName = snapshot?.getString("name") ?: if (id == SongsModel.DEFAULT_ID) "Default" else id
         val remoteSongs = snapshot?.getField<Any>("songs") ?: emptyList<Any>()
         val edits = homeEdits
         if (edits != null && snapshot?.metadata?.hasPendingWrites() != true) {
             edits.confirmed = mapOf("name" to remoteName, "songs" to remoteSongs)
         }
+        if (metadataOnly) return
         order = snapshot?.getLong("order")
         applyFields(edits?.pending?.get("name") as? String ?: remoteName, edits?.pending?.get("songs") ?: remoteSongs)
     }

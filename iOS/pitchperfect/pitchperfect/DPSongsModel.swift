@@ -180,12 +180,21 @@ public struct DPAddableSongs {
         // confirmation is what settles a sign-in (see `pruneOnServerSnapshot`).
         allListeners.append(userDoc.collection("songLists").addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
             guard let self, self.listenerGeneration == generation, let snapshot, error == nil else { return }
+            let changes = snapshot.documentChanges
+            // A seed can be acknowledged without a data change, even in a batch
+            // that edits another list. Only refresh the home rollback state.
+            if !changes.contains(where: { $0.document.documentID == Self.defaultListId }),
+               let ack = snapshot.documentChanges(includeMetadataChanges: true).first(where: {
+                   $0.type == .modified && $0.document.documentID == Self.defaultListId
+               }) {
+                self.songLists[Self.defaultListId]?.restore(snapshot: ack.document, metadataOnly: true)
+            }
             let settlesSignIn = self.pruneOnServerSnapshot && !snapshot.metadata.isFromCache
-            if snapshot.documentChanges.isEmpty && !settlesSignIn {
+            if changes.isEmpty && !settlesSignIn {
                 return
             }
             self.applyingSnapshot = true
-            for change in snapshot.documentChanges {
+            for change in changes {
                 let id = change.document.documentID
                 switch change.type {
                 case .added, .modified:
@@ -595,12 +604,13 @@ public struct DPAddableSongs {
     }
 
     /// A missing home snapshot has neutral defaults for fields this owner hasn't edited.
-    func restore(snapshot: DocumentSnapshot?) {
+    func restore(snapshot: DocumentSnapshot?, metadataOnly: Bool = false) {
         let remoteName = snapshot?.get("name") as? String ?? (snapshot == nil ? "Default" : id)
         let remoteSongs = snapshot?.get("songs") as? [[AnyHashable: Any]] ?? []
         if snapshot?.metadata.hasPendingWrites != true {
             homeEdits?.confirmed = ["name": remoteName, "songs": remoteSongs]
         }
+        if metadataOnly { return }
         name = homeEdits?.pending["name"] as? String ?? remoteName
         order = (snapshot?.get("order") as? NSNumber)?.intValue
         restoreSongs(homeEdits?.pending["songs"] as? [[AnyHashable: Any]] ?? remoteSongs)

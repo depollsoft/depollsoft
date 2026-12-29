@@ -393,6 +393,14 @@ class SongsModel private constructor() {
                     return@addSnapshotListener
                 }
                 val changes = snapshot?.documentChanges ?: return@addSnapshotListener
+                // A seed can be acknowledged without a data change, even in a batch
+                // that edits another list. Only refresh the home rollback state.
+                if (changes.none { it.document.id == DEFAULT_ID }) {
+                    val ack = snapshot.getDocumentChanges(MetadataChanges.INCLUDE).firstOrNull {
+                        it.type == DocumentChange.Type.MODIFIED && it.document.id == DEFAULT_ID
+                    }
+                    if (ack != null) songLists[DEFAULT_ID]?.restore(ack.document, metadataOnly = true)
+                }
                 if (changes.isEmpty() && !(pruneOnServerSnapshot && !snapshot.metadata.isFromCache)) {
                     return@addSnapshotListener
                 }

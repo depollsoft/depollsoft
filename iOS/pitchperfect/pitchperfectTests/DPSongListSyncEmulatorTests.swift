@@ -320,6 +320,48 @@ final class DPSongListSyncEmulatorTests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.object(forKey: key))
     }
 
+    func testMetadataOnlySeedAcknowledgementEnablesRollbackWithoutRepublishingTheList() {
+        let store = localDoc.firestore
+        model.detachFromFirestore()
+        awaitError("pause sync") { store.disableNetwork(completion: $0) }
+        let home = model.defaultSongList
+        home.name = "Seed"
+        model.attachToFirestore(userDoc: localDoc, store: true)
+        // Keep the real seed listener, but send the next edit to a denied emulator path.
+        let denied = store.document("denied/fixture")
+        home.setParent(userRef: denied)
+
+        var sawPending = false
+        var acknowledged = false
+        let listener = localDoc.collection("songLists").addSnapshotListener(includeMetadataChanges: true) { snapshot, _ in
+            guard let snapshot, let seed = snapshot.documentChanges(includeMetadataChanges: true).first(where: {
+                $0.document.get("name") as? String == "Seed"
+            }) else { return }
+            if seed.document.metadata.hasPendingWrites {
+                sawPending = true
+            } else if sawPending, snapshot.documentChanges.isEmpty {
+                acknowledged = true
+            }
+        }
+        defer { listener.remove() }
+        spinUntil("the pending seed") { sawPending }
+        UserDefaults.standard.removeObject(forKey: DPSongsModel.songListsKey)
+        let observer = NotificationCenter.default.addObserver(forName: .songsChanged, object: model, queue: nil) { _ in
+            XCTFail("a metadata-only acknowledgement should not republish the list")
+        }
+        awaitError("resume sync") { store.enableNetwork(completion: $0) }
+        spinUntil("a metadata-only acknowledgement") { acknowledged }
+        NotificationCenter.default.removeObserver(observer)
+        XCTAssertNil(UserDefaults.standard.object(forKey: DPSongsModel.songListsKey))
+
+        XCTAssertTrue(model.renameList(home, to: "Rejected"))
+        spinUntil("the rejected edit to clear", timeout: 3) {
+            UserDefaults.standard.object(forKey: "depollsoft.pitchperfect.PendingHome.\(denied.path)") == nil
+        }
+        XCTAssertEqual(home.name, "Seed")
+        XCTAssertEqual(DPSongsModel().defaultSongList.name, "Seed")
+    }
+
     func testPermanentlyRejectedWriteStopsMaskingRemoteFields() {
         // This demo-only path is intentionally outside the emulator's allowed user tree.
         let denied = localDoc.firestore.document("denied/fixture")
