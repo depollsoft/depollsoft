@@ -16,6 +16,13 @@ import ios_simulator
 CASE_STARTED = re.compile(r"^Test [Cc]ase '(.+)' started")
 CASE_FINISHED = re.compile(r"^Test [Cc]ase '(.+)' (passed|failed|skipped)(?: on| \()")
 TESTING_STARTED = re.compile(r"^Testing started")
+# XCTest never began a test, so the run says nothing about the tests themselves
+# (EX_TEMPFAIL).
+NEVER_STARTED = 75
+# xcodebuild's status when it cannot run the tests at all: for one, a starved VM's
+# simulator service not answering in time ("Unable to find a device"). Failing
+# tests give 65.
+CANNOT_RUN = 70
 
 
 def _summarize_sample(sample_text, max_lines=30):
@@ -193,6 +200,7 @@ def run(command, *,
         active_case = None
         case_started = None
         stopping = None
+        never_started = False
         buffered = ''
         decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
 
@@ -221,10 +229,8 @@ def run(command, *,
             selector.register(child.stdout, selectors.EVENT_READ)
             while True:
                 now = time.monotonic()
-                if selector.select(timeout=.1):
-                    chunk = os.read(child.stdout.fileno(), 65536)
-                    if not chunk:
-                        break
+                chunk = os.read(child.stdout.fileno(), 65536) if selector.select(timeout=.1) else None
+                if chunk:
                     last_output = now
                     decoded = decoder.decode(chunk)
                     print(decoded, end='', flush=True)
@@ -248,7 +254,15 @@ def run(command, *,
                             active_case = None
                             if fail_fast and end[2] == 'failed':
                                 stop('Stopping after the first failed test: ' + line)
-                elif child.poll() is not None:
+                    # A dying child can omit the final newline. Never retry
+                    # if its output already shows that XCTest ran a case.
+                    if CASE_STARTED.match(buffered) or CASE_FINISHED.match(buffered):
+                        first_test_seen = True
+                elif chunk == b'' or child.poll() is not None:
+                    # Only the wrapper may signal a retry. wait() caches the
+                    # child's exit status for the final classification below.
+                    if stopping is None and child.wait(timeout=shutdown_timeout) == NEVER_STARTED:
+                        return 1
                     break
                 if stopping is not None:
                     if now - stopping >= shutdown_timeout:
@@ -266,8 +280,10 @@ def run(command, *,
                             daemon=True,
                         ).start()
                     if launching and now - started >= launch_timeout:
+                        never_started = True
                         stop(f'xcodebuild did not start testing within {launch_timeout:g}s. See the raw log above.')
                     elif not first_test_seen and not launching and now - testing_started >= startup_timeout:
+                        never_started = True
                         stop(f'XCTest did not start a test within {startup_timeout:g}s of "Testing started". '
                              'See the raw log above.')
                     elif active_case and now - case_started >= test_timeout:
@@ -278,7 +294,11 @@ def run(command, *,
                         phase = 'pre-Testing-started' if testing_started is None else 'post-Testing-started'
                         print(f'Waiting for XCTest to start its first test ({now - started:.0f}s elapsed, {phase})', flush=True)
                         last_notice = now
-        return 1 if stopping is not None else child.wait(timeout=shutdown_timeout)
+        if stopping is not None:
+            # A test that began while the command was being stopped still counts.
+            return NEVER_STARTED if never_started and not first_test_seen else 1
+        status = child.wait(timeout=shutdown_timeout)
+        return NEVER_STARTED if status == CANNOT_RUN and not first_test_seen else status
     finally:
         try:
             if child is not None:

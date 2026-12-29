@@ -64,6 +64,13 @@ class HostedRunnerTests(unittest.TestCase):
                 self.assertEqual(diagnostic.call_args.args[0], DEVICE)
                 diagnostic.return_value.wait.assert_called_once_with(timeout=5)
 
+    def test_exit_codes_and_unterminated_test_output_cannot_trigger_a_retry(self):
+        case = "Test Case '-[Example testPass]' started."
+        for line, code in [(case, 75), (case, 70), ('', 75)]:
+            with self.subTest(line=line, code=code), patch('os.getloadavg', return_value=(1, 0, 0)):
+                status, _ = self.run_fake(f'print({line!r}, end=""); raise SystemExit({code})')
+                self.assertNotIn(status, (0, 75))
+
     def test_slow_hosted_shutdown_has_time_to_finish_within_the_workflow_deadline(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HOSTED), \
                 patch.object(ios_simulator, 'REGISTRY', Path(d)), \
