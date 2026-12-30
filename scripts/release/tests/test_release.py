@@ -304,8 +304,14 @@ class ExpandedCaptureTests(unittest.TestCase):
                     ImageDraw.Draw(image).rectangle((0, 0, 12, 12+i), fill=(10*i, 0, 0))
                     image.save(path)
                     i += 1
+            with self.assertRaisesRegex(FileNotFoundError, 'watch-01-note'):
+                capture.validate('pitchperfect', 'ios', dest)
+            for index, scene in enumerate(capture.WATCH_SCENES):
+                image = Image.new('RGB', capture.WATCH_SIZE, 'black')
+                ImageDraw.Draw(image).rectangle((0, 0, 200, 200 + index), fill='white')
+                image.save(dest / capture.watch_screenshot_path(scene))
             self.assertEqual(len(capture.validate('pitchperfect', 'ios', dest)),
-                             2 * len(release.APPS['pitchperfect']['scenes']))
+                             2 * len(release.APPS['pitchperfect']['scenes']) + len(capture.WATCH_SCENES))
             (dest / capture.screenshot_path('pitchperfect', 'ios', 'iphone', '02-notes-dark')).unlink()
             with self.assertRaises(FileNotFoundError):
                 capture.validate('pitchperfect', 'ios', dest)

@@ -25,7 +25,7 @@ class SigningTests(unittest.TestCase):
         }
 
     def check(self):
-        verifier.check_entitlements(self.identifier, self.signed, self.profile, True)
+        verifier.check_entitlements(self.identifier, self.signed, self.profile)
 
     def test_valid_shared_group(self):
         self.check()
@@ -64,6 +64,46 @@ class SigningTests(unittest.TestCase):
                                "CFBundleVersion": "123"}, output)
             with self.assertRaisesRegex(ValueError, "widget extension is missing"):
                 verifier.inspect_bundles(Path(directory), "PitchPerfect")
+
+    def test_watch_app_needs_no_group(self):
+        self.identifier = verifier.BUNDLES["PitchPerfect"] + ".watchkitapp"
+        self.signed = {
+            "application-identifier": verifier.TEAM + "." + self.identifier,
+            "com.apple.developer.team-identifier": verifier.TEAM,
+        }
+        self.profile["Entitlements"] = copy.deepcopy(self.signed)
+        self.check()
+
+    def write_app(self, root, watch):
+        identifier = verifier.BUNDLES["PitchPerfect"]
+        app = root / "pitchperfect.app"
+        infos = {
+            app: {"CFBundleIdentifier": identifier},
+            app / "PlugIns/PitchPerfectWidget.appex": {
+                "CFBundleIdentifier": identifier + ".widget",
+                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}},
+        }
+        if watch is not None:
+            infos[app / "Watch/PitchPerfectWatch.app"] = {
+                "CFBundleIdentifier": identifier + ".watchkitapp",
+                "WKCompanionAppBundleIdentifier": identifier, **watch}
+        for bundle, info in infos.items():
+            bundle.mkdir(parents=True)
+            with (bundle / "Info.plist").open("wb") as output:
+                plistlib.dump({"CFBundleVersion": "123", **info}, output)
+
+    def test_watch_app_is_inspected(self):
+        cases = [({}, None), (None, "watch app is missing"),
+                 ({"WKCompanionAppBundleIdentifier": "depollsoft.pitchperfect"}, "different companion"),
+                 ({"CFBundleVersion": "122"}, "App/watch build numbers differ")]
+        for watch, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                self.write_app(Path(directory), watch)
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        verifier.inspect_bundles(Path(directory), "PitchPerfect")
+                else:
+                    self.assertEqual(len(verifier.inspect_bundles(Path(directory), "PitchPerfect")), 3)
 
     def test_same_devices_matching_bundles(self):
         verifier.check_same_devices({

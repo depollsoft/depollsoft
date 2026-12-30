@@ -275,7 +275,9 @@ final class StoreScreenshotTests: XCTestCase {
         XCTAssertTrue(app.navigationBars.buttons["Done"].readyForCapture(timeout: 10))
         XCTAssertTrue(info.readyForCapture(timeout: 10))
         XCTAssertTrue(remove.readyForCapture(timeout: 10))
-        XCTAssertTrue(app.buttons["Reorder Blue Skies"].readyForCapture(timeout: 10))
+        // iOS 27 names the control after the whole row: "Reorder Blue Skies, F".
+        let reorder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder Blue Skies")).firstMatch
+        XCTAssertTrue(reorder.readyForCapture(timeout: 10))
         snap("05-edit-songs")
         // Each row's detail disclosure opens the actual song editor.
         info.tap()

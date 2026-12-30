@@ -1,4 +1,4 @@
-"""Reject Firebase builds that cannot register or share state with their widget."""
+"""Reject Firebase builds that cannot register or share state with their widget, or lack their watch app."""
 import argparse
 import datetime
 import json
@@ -9,6 +9,7 @@ import shutil
 import tempfile
 
 TEAM = "43AWMS3YJX"
+WATCH_SUFFIX = ".watchkitapp"
 GROUP = "group.depollsoft.pitchperfect.private"
 BUNDLES = {
     "PitchPerfect": "depollsoft.pitchperfect.private",
@@ -80,10 +81,24 @@ def inspect_bundles(root, app):
                 "com.apple.widgetkit-extension", "Extension is not registered as a WidgetKit widget")
         require(widget_info["CFBundleVersion"] == info["CFBundleVersion"], "App/widget build numbers differ")
         bundles.append(widget)
+        watch = bundle / "Watch" / "PitchPerfectWatch.app"
+        require(watch.is_dir(), "Pitch Perfect watch app is missing")
+        watch_info = read_plist(watch / "Info.plist")
+        require(watch_info["CFBundleIdentifier"] == BUNDLES[app] + WATCH_SUFFIX,
+                "Unexpected watch app bundle identifier")
+        require(watch_info.get("WKCompanionAppBundleIdentifier") == BUNDLES[app],
+                "Watch app names a different companion app")
+        require(watch_info["CFBundleVersion"] == info["CFBundleVersion"], "App/watch build numbers differ")
+        bundles.append(watch)
     return bundles
 
 
-def check_entitlements(identifier, signed, profile, needs_group):
+def needs_group(identifier):
+    """Pitch Perfect and its widget share an App Group; its watch app keeps to itself."""
+    return identifier.startswith(BUNDLES["PitchPerfect"]) and not identifier.endswith(WATCH_SUFFIX)
+
+
+def check_entitlements(identifier, signed, profile):
     expected_id = TEAM + "." + identifier
     require(signed.get("application-identifier") == expected_id,
             f"{identifier}: signed application identifier is missing or wrong")
@@ -96,7 +111,7 @@ def check_entitlements(identifier, signed, profile, needs_group):
     require(profile["ExpirationDate"] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
             f"{identifier}: expired provisioning profile")
     require(not signed.get("get-task-allow", False), f"{identifier}: development signing is not allowed")
-    if needs_group:
+    if needs_group(identifier):
         require(GROUP in signed.get("com.apple.security.application-groups", []),
                 f"{identifier}: signed binary has no private App Group entitlement")
         require(GROUP in grants.get("com.apple.security.application-groups", []),
@@ -113,7 +128,7 @@ def verify_signed(bundles, app, expected_devices=None):
         signed = plistlib.loads(subprocess.check_output(
             ["codesign", "-d", "--entitlements", ":-", str(bundle)], stderr=subprocess.DEVNULL))
         profile = read_profile(bundle / "embedded.mobileprovision")
-        check_entitlements(info["CFBundleIdentifier"], signed, profile, app == "PitchPerfect")
+        check_entitlements(info["CFBundleIdentifier"], signed, profile)
         embedded[info["CFBundleIdentifier"]] = profile
         results.append({"bundle": info["CFBundleIdentifier"], "build": info["CFBundleVersion"],
                         "groups": signed.get("com.apple.security.application-groups", []),
@@ -155,7 +170,7 @@ def prepare_archive(bundles, manifest, app, expected_devices=None):
             value.replace("*", identifier)
             for value in entitlements.get("keychain-access-groups", [])
         ]
-        check_entitlements(identifier, entitlements, profile, app == "PitchPerfect")
+        check_entitlements(identifier, entitlements, profile)
         shutil.copyfile(profile_path, bundle / "embedded.mobileprovision")
         with tempfile.TemporaryDirectory(prefix="firebase-entitlements-") as directory:
             path = Path(directory) / "entitlements.plist"

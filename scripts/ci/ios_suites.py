@@ -89,7 +89,28 @@ def command(suite, destination, products=Path('DerivedData/Build/Products')):
             '-maximum-test-execution-time-allowance', str(case_timeout(suite)),
             *[f'-only-testing:{item}' for item in only],
             *[f'-skip-testing:{item}' for item in skip],
-            'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator']
+            'CODE_SIGNING_ALLOWED=NO']
+
+
+def run_suite(suite, destination):
+    def attempt():
+        return ios_run.run(command(suite, destination), fail_fast=True,
+                           test_timeout=case_timeout(suite),
+                           keep_simulator_booted=True,
+                           startup_probe_seconds=float(os.environ.get('IOS_STARTUP_PROBE_SECONDS', '0')))
+
+    status = attempt()
+    if status != ios_run.NEVER_STARTED:
+        return status
+    # A starved VM can stall before the first test. Nothing has been tested yet, so
+    # restarting the simulator and trying once more cannot hide a failing test.
+    print(f'{suite}: no test started; restarting the simulator and trying once more', flush=True)
+    try:
+        ios_simulator.shutdown(destination.rsplit('id=', 1)[-1], timeout=180)
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f'Simulator shutdown did not complete: {error}', flush=True)
+    shutil.rmtree(f'{suite}-results.xcresult', ignore_errors=True)
+    return attempt()
 
 
 def run_suite(suite, destination):

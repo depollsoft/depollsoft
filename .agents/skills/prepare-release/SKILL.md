@@ -19,7 +19,7 @@ For the first release, identify the last shipped commit for each platform from r
 
 Inspect the last substantive changelog edit with `git log --follow -p` on the paths in the release guide. Ignore file moves and formatting-only changes. Match the entry's version and changes to store history when identifying a first-release baseline; a changelog edit date alone does not prove which commit shipped.
 
-For an iOS release, inspect the signing repository's profile filenames. If the production profile or Pitch Perfect widget profile is missing, run `release-signing.yml` for the selected app and verify it succeeds before opening the release PR. This provisions signing only. If store permissions or signing-repository write access are missing, report the exact prerequisite; do not merge a release known to be unbuildable.
+For an iOS release, inspect the signing repository's profile filenames. If the production profile or Pitch Perfect widget or watch profile is missing, run `release-signing.yml` for the selected app and verify it succeeds before opening the release PR. This provisions signing only. If store permissions or signing-repository write access are missing, report the exact prerequisite; do not merge a release known to be unbuildable.
 
 ## Review changes and copy
 

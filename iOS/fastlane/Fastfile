@@ -2,6 +2,7 @@ require "fileutils"
 require "plist"
 require "shellwords"
 require "tmpdir"
+require_relative "../../scripts/release/watch_app_id"
 
 default_platform(:ios)
 
@@ -193,7 +194,8 @@ def build_private_app(
   build_number:,
   extension_target: nil,
   extension_bundle_identifier: nil,
-  extension_entitlements_path: nil
+  extension_entitlements_path: nil,
+  watch_target: nil
 )
   provisioning_profile = "match AppStore #{bundle_identifier}"
   extension_profile = extension_bundle_identifier && "match AppStore #{extension_bundle_identifier}"
@@ -226,6 +228,7 @@ def build_private_app(
                 "APP_ICON_NAME=#{icon_name}",
                 "CURRENT_PROJECT_VERSION=#{build_number}",
               ]
+              xcargs << "WATCH_DISPLAY_NAME=#{Shellwords.escape(display_name)}" if watch_target
               cas_path = ENV["XCODE_CAS_PATH_#{scheme.upcase}"].to_s.strip
               cas_path = ENV["XCODE_CAS_PATH"].to_s.strip if cas_path.empty?
               unless cas_path.empty?
@@ -249,6 +252,24 @@ def build_private_app(
                 output_directory: File.join(IOS_ROOT, "build"),
                 output_name: output_name,
               )
+            end
+
+            if watch_target
+              watch_bundle_identifier = watch_app_identifier(bundle_identifier)
+              watch_profile = "match AppStore #{watch_bundle_identifier}"
+              profiles[watch_bundle_identifier] = watch_profile
+              build_phone = build
+              # The watch app asks for no entitlements of its own.
+              build = proc do
+                with_private_signing(
+                  project_path: project_file,
+                  target: watch_target,
+                  bundle_identifier: watch_bundle_identifier,
+                  provisioning_profile: watch_profile,
+                  entitlements_path: nil,
+                  &build_phone
+                )
+              end
             end
 
             if extension_target && extension_bundle_identifier
@@ -343,6 +364,11 @@ platform :ios do
       end
     end
 
+    if refresh_signing
+      ensure_watch_app_id("depollsoft.pitchperfect.private")
+      ensure_watch_app_id("depollsoft.pitchperfect")
+    end
+
     tester_email = ENV.fetch("TESTFLIGHT_TESTER_EMAIL")
     ensure_internal_test_group(
       app_identifier: "depollsoft.pitchperfect.private",
@@ -356,12 +382,14 @@ platform :ios do
     signing_identifiers = [
       "depollsoft.pitchperfect.private",
       "depollsoft.pitchperfect.private.widget",
+      watch_app_identifier("depollsoft.pitchperfect.private"),
       "depollsoft.tagmaster.private",
     ]
     if refresh_signing
       signing_identifiers.unshift(
         "depollsoft.pitchperfect",
         "depollsoft.pitchperfect.widget",
+        watch_app_identifier("depollsoft.pitchperfect"),
       )
     end
 
@@ -386,6 +414,7 @@ platform :ios do
       extension_target: "PitchPerfectWidget",
       extension_bundle_identifier: "depollsoft.pitchperfect.private.widget",
       extension_entitlements_path: "pitchperfect/PitchPerfectWidget/PitchPerfectWidget.entitlements",
+      watch_target: WATCH_APP_TARGET,
     )
 
     build_private_app(
@@ -441,6 +470,7 @@ platform :ios do
         scheme: "pitchperfect",
         bundle_identifier: "depollsoft.pitchperfect.private",
         extension_bundle_identifier: "depollsoft.pitchperfect.private.widget",
+        watch_bundle_identifier: watch_app_identifier("depollsoft.pitchperfect.private"),
         output_name: "PitchPerfect-private.ipa",
       },
       "TagMaster" => {
@@ -464,9 +494,14 @@ platform :ios do
       key_content: ENV.fetch("APP_STORE_CONNECT_API_KEY_CONTENT"),
       is_key_content_base64: false,
     )
-    identifiers = [config[:bundle_identifier], config[:extension_bundle_identifier]].compact
+    identifiers = [
+      config[:bundle_identifier],
+      config[:extension_bundle_identifier],
+      config[:watch_bundle_identifier],
+    ].compact
     verifier = File.join(__dir__, "verify_firebase_ipa.py")
     sh("python3", verifier, "--archive", archive_path, "--app", app)
+    ensure_watch_app_id(config[:bundle_identifier]) if config[:watch_bundle_identifier]
     # Ad hoc profiles embed device UDIDs. CI restores a match archive without stored
     # ad hoc profiles, so force_for_new_devices alone leaves stale portal profiles
     # untouched. Check the matched profiles against the portal's enabled iOS devices

@@ -24,6 +24,9 @@ import ios_run
 
 IOS_DEVICES = {'iphone': ('iPhone 17 Pro Max', {(1320, 2868)}),
                'ipad': ('iPad Pro 13-inch (M5)', {(2064, 2752)})}
+# Pitch Perfect's Apple Watch screenshots, made by watch.py.
+WATCH_SIZE = (416, 496)
+WATCH_SCENES = ('01-note', '02-chord', '03-f-to-f')
 ANDROID_DEVICES = {'phoneScreenshots': ('1080x1920', '420'),
                    'tenInchScreenshots': ('1600x2560', '240')}
 
@@ -104,6 +107,10 @@ def ios_runtime(sdk, runtimes):
     return max(candidates)[1]
 
 
+def watch_screenshot_path(scene):
+    return f'screenshots/en-US/watch-{scene}.png'
+
+
 def ios(app, dest):
     config = APPS[app]
     # CoreSimulatorService is shared by this user's runner jobs. Even probing
@@ -123,7 +130,7 @@ def ios(app, dest):
              '-derivedDataPath', ROOT / 'build/release/DerivedData' / app,
              '-clonedSourcePackagesDirPath', source_packages_path,
              '-only-testing:' + app + 'UITests/StoreScreenshotTests',
-             'CODE_SIGNING_ALLOWED=NO', 'SDKROOT=iphonesimulator', f'ARCHS={os.uname().machine}']
+             'CODE_SIGNING_ALLOWED=NO', f'ARCHS={os.uname().machine}']
     if os.environ.get('XCODE_SKIP_PACKAGE_RESOLUTION') == 'true':
         build.extend(['-disableAutomaticPackageResolution', '-skipPackagePluginValidation'])
     cas_path = os.environ.get('XCODE_CAS_PATH', '').strip()
@@ -150,7 +157,7 @@ def ios(app, dest):
             print(f'{label}: {seconds}s, success={succeeded}', flush=True)
 
     # Build before booting a simulator, and reuse these products for both sizes.
-    # Keep -jobs 2 on 14 GiB CI runners to avoid Firebase/gRPC C++ + Swift thrashing,
+    # Keep -jobs 2 on 7 GB CI runners to avoid Firebase/gRPC C++ + Swift thrashing,
     # while letting local builds use all cores.
     jobs = ['-jobs', '2'] if os.environ.get('CI') == 'true' else []
     xcode('build', 'build-for-testing', *jobs, '-destination',
@@ -183,7 +190,7 @@ def ios(app, dest):
                             '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
                             '--batteryState', 'charged', '--batteryLevel', '100')
                         subprocess.run(['xcrun', 'simctl', 'uninstall', udid, config['bundle_id']],
-                                       check=False, timeout=30)
+                                       check=False, timeout=120)
                         run('xcrun', 'simctl', 'ui', udid, 'appearance', theme)
                         result = work / f'{family}-{theme}-{attempt}.xcresult'
                         # Reuse compiled products while each tour starts with
@@ -311,6 +318,16 @@ def validate(app, platform, dest):
                 raise ValueError(f'Duplicate scene: {path}')
             hashes.add(sha)
             expected[relative] = sha
+    if app == 'pitchperfect' and platform == 'ios':
+        for scene in WATCH_SCENES:
+            relative = watch_screenshot_path(scene)
+            path = dest / relative
+            with Image.open(path) as image:
+                if image.format != 'PNG' or image.size != WATCH_SIZE or image.mode != 'RGB' or max(ImageStat.Stat(image).stddev) < 5:
+                    raise ValueError(f'Invalid Apple Watch screenshot: {path}')
+            expected[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+        if len({expected[watch_screenshot_path(scene)] for scene in WATCH_SCENES}) != len(WATCH_SCENES):
+            raise ValueError('Apple Watch screenshots are identical')
     if app == 'pitchperfect' and platform == 'android':
         for shape in ('round', 'square'):
             relative = f'metadata/en-US/images/wearScreenshots/{shape}.png'
@@ -334,6 +351,17 @@ def validate(app, platform, dest):
     return expected
 
 
+def copy_evidenced(folder, name, target):
+    """Copy a screenshot another job captured, if it came from this exact source."""
+    source = folder / f'{name}.png'
+    evidence = json.loads((folder / f'{name}.json').read_text())
+    if evidence != {'source_sha': git('rev-parse', 'HEAD'), 'source_fingerprint': fingerprint(),
+                    'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}:
+        raise ValueError(f'Watch screenshot does not match this source: {source}')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', required=True, choices=APPS)
@@ -342,24 +370,24 @@ def main():
     parser.add_argument('--serial', default=os.environ.get('ANDROID_SERIAL', ''))
     parser.add_argument('--validate-only', action='store_true')
     parser.add_argument('--wear-source', type=Path, help='Round and square outputs from wear.py, required for Pitch Perfect Android')
+    parser.add_argument('--watch-source', type=Path, help='Output of watch.py, required for Pitch Perfect iOS')
     args = parser.parse_args()
     dest = args.output.resolve()
     source_sha, source_fingerprint = git('rev-parse', 'HEAD'), fingerprint()
     if not args.validate_only:
         if dest.exists():
             raise ValueError(f'Output already exists; choose a fresh directory: {dest}')
+        if args.app == 'pitchperfect' and args.platform == 'ios':
+            if not args.watch_source:
+                raise ValueError('Pitch Perfect iOS requires --watch-source, the output of watch.py')
+            for scene in WATCH_SCENES:
+                copy_evidenced(args.watch_source, scene, dest / watch_screenshot_path(scene))
         if args.app == 'pitchperfect' and args.platform == 'android':
             if not args.wear_source:
                 raise ValueError('Pitch Perfect Android requires --wear-source with both watch shapes')
             for shape in ('round', 'square'):
-                source = args.wear_source / f'{shape}.png'
-                evidence = json.loads((args.wear_source / f'{shape}.json').read_text())
-                if evidence != {'source_sha': git('rev-parse', 'HEAD'), 'source_fingerprint': fingerprint(),
-                                'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}:
-                    raise ValueError('Wear screenshots do not match this source')
-                target = dest / 'metadata/en-US/images/wearScreenshots' / source.name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+                copy_evidenced(args.wear_source, shape,
+                               dest / f'metadata/en-US/images/wearScreenshots/{shape}.png')
             icon = dest / 'metadata/en-US/images/icon.png'
             icon.parent.mkdir(parents=True, exist_ok=True)
             icons.store('production').save(icon, optimize=True)
