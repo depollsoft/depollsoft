@@ -19,13 +19,21 @@ class PlayScreenshots(HTMLParser):
     def __init__(self):
         super().__init__()
         self.urls = []
+        self.in_screenshot_button = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == 'img' and attrs.get('data-screenshot-index') is not None:
+        # Play marks either the image itself or the button containing it.
+        if tag == 'button':
+            self.in_screenshot_button = 'data-screenshot-index' in attrs
+        if tag == 'img' and (self.in_screenshot_button or 'data-screenshot-index' in attrs):
             url = attrs['src'].split('=')[0] + '=s1600'
             if url not in self.urls:
                 self.urls.append(url)
+
+    def handle_endtag(self, tag):
+        if tag == 'button':
+            self.in_screenshot_button = False
 
 
 def fetch(url):

@@ -13,6 +13,14 @@ import review
 
 
 class BaselineTests(unittest.TestCase):
+    def test_play_screenshot_inside_indexed_button(self):
+        parser = review.PlayScreenshots()
+        parser.feed('<button data-screenshot-index="0">'
+                    '<img src="https://example.com/phone=w526-h296" /></button>'
+                    '<img src="https://example.com/icon">'
+                    '<button><img src="https://example.com/other"></button>')
+        self.assertEqual(parser.urls, ['https://example.com/phone=s1600'])
+
     def test_download_requires_fresh_directory(self):
         image = BytesIO()
         Image.new('RGB', (20, 40), 'blue').save(image, format='PNG')

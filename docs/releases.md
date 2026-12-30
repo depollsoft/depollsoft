@@ -173,6 +173,8 @@ Release jobs use GitHub-hosted runners. Android captures use `ubuntu-latest` wit
 
 ## Submission and retries
 
+Pitch Perfect iOS 3.3.0 introduces the first Remove Ads subscription. [Apple requires a joint submission in App Store Connect](https://developer.apple.com/documentation/appstoreconnectapi/submitting-subscriptions-and-subscription-groups-for-app-review). For the version marked `first_subscription_version` in `apps.json`, the lane uploads the binary and assets, declares export compliance, selects the build, then waits up to ten minutes. In App Store Connect, add the iOS version, Remove Ads (`depollsoft.pitchperfect.removeads`) and its group to the same draft and submit them together. If the wait expires, use **Re-run failed jobs** after submission to publish the record for the same build. Later versions use automatic submission.
+
 Tag Master's screenshots depend on the live catalog and media. Each device/theme capture gets one retry after 15 seconds, with fresh app data and the same build. Only a fully successful native test supplies screenshots. A second failure stops the job; asset validation and source checks are never retried or bypassed.
 
 Apple submission requests automatic release after review. Google Play receives a completed production release with changes sent for review. Neither means the store has already approved or published the app.

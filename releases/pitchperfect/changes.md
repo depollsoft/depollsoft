@@ -1,9 +1,48 @@
-# Pitch Perfect release evidence
+## ios: 274e60e54d215303691322ece881a15d9c7e5764..HEAD
 
-- Android phone and Wear OS: resubmission of the 5.2.2 changes that Play rejected on 2026-10-05 (Wear guideline WO-V15), with the Wear splash screen now a 48dp launcher icon on black (#96), plus the usage analytics and calm-moment review prompts from #89. Analytics stay off unless usage analytics is turned on in Privacy choices.
-- iOS: not included; 3.2.2 was submitted on 2026-10-03 and is unaffected.
-
-## android: 274e60e54d215303691322ece881a15d9c7e5764..HEAD
-
+62cb4d07 Pitch Perfect iOS: Apple Watch app matching Wear OS (#110)
+c57899a7 Pitch Perfect iOS: skip storage for unchanged set-list names (#130)
+2968c21b depolllib: free property lists and boxed value buffers (#113)
+041b78e8 Pitch Perfect: preserve independent set-list edits across devices (#134)
+57a81db2 Pitch Perfect iOS: release instrument tokens after playback ends (#126)
+3bc333fa Tests: remove redundant cases and stabilize iOS interactions (#127)
+8c1093f4 Pitch Perfect Android: avoid rewriting unchanged song edits (#129)
+08768de6 Pitch Perfect Android: skip storage when a sort changes nothing (#128)
+31ce5128 Pitch Perfect Android: store set-list edits once (#124)
+ff1b9d9a Pitch Perfect Android: index songs during restore and reorder (#111)
+cc2ebe6c Tag Master Android: reuse preloaded sheets in the file provider (#118)
+845154a8 Android: publish cache downloads only after completion (#119)
+59d44807 Pitch Perfect iOS: offer a subscription to remove ads (#109)
+b0dc09e3 iOS: fix iOS 27 navigation layout loop and pitchperfect CI teardown (#107)
+c9547998 CI cache hygiene, release-assets reuse, matrix Android preview, and faster iOS catalog tests (#105)
+1071dcc3 Speed up local inner dev loop and GitHub Actions CI (#102)
+59035837 Update dependencies: Compose 1.13, AGP 9.5.3, Gradle 9.9.3 and patch bumps (#103)
+58682599 Update dependencies across Android, iOS, API, Functions, fastlane and CI (#100)
+3f4e455e iPhone Duo support for Pitch Perfect and Tag Master (#98)
+85b986db Pitch Perfect Android: stop instrument sound dying until restart (#99)
+fac3c266 release: ship Pitch Perfect 5.2.3 for Android with the Wear splash fix (#97)
 c87b181d Wear: 48dp launcher icon on a black splash screen (WO-V15) (#96)
 9cdc5f75 Usage analytics and calm-moment review prompts for both apps on Android and iOS (#89)
+
+## android: fac3c266d8c8f05e48bc131f3f7c207c2e209724..HEAD
+
+62cb4d07 Pitch Perfect iOS: Apple Watch app matching Wear OS (#110)
+c57899a7 Pitch Perfect iOS: skip storage for unchanged set-list names (#130)
+2968c21b depolllib: free property lists and boxed value buffers (#113)
+041b78e8 Pitch Perfect: preserve independent set-list edits across devices (#134)
+57a81db2 Pitch Perfect iOS: release instrument tokens after playback ends (#126)
+3bc333fa Tests: remove redundant cases and stabilize iOS interactions (#127)
+8c1093f4 Pitch Perfect Android: avoid rewriting unchanged song edits (#129)
+08768de6 Pitch Perfect Android: skip storage when a sort changes nothing (#128)
+31ce5128 Pitch Perfect Android: store set-list edits once (#124)
+ff1b9d9a Pitch Perfect Android: index songs during restore and reorder (#111)
+cc2ebe6c Tag Master Android: reuse preloaded sheets in the file provider (#118)
+845154a8 Android: publish cache downloads only after completion (#119)
+59d44807 Pitch Perfect iOS: offer a subscription to remove ads (#109)
+b0dc09e3 iOS: fix iOS 27 navigation layout loop and pitchperfect CI teardown (#107)
+c9547998 CI cache hygiene, release-assets reuse, matrix Android preview, and faster iOS catalog tests (#105)
+1071dcc3 Speed up local inner dev loop and GitHub Actions CI (#102)
+59035837 Update dependencies: Compose 1.13, AGP 9.5.3, Gradle 9.9.3 and patch bumps (#103)
+58682599 Update dependencies across Android, iOS, API, Functions, fastlane and CI (#100)
+3f4e455e iPhone Duo support for Pitch Perfect and Tag Master (#98)
+85b986db Pitch Perfect Android: stop instrument sound dying until restart (#99)

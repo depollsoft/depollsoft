@@ -6,10 +6,17 @@ require 'json'
 module UI
   def self.user_error!(message) = raise(message)
   def self.success(_message); end
+  def self.important(_message); end
 end
 # Files loaded with require see only FastlaneCore::UI; a bare UI is a NameError there.
 module FastlaneCore
   UI = ::UI
+  module BuildWatcher
+    def self.wait_for_build_processing_to_be_complete(**options)
+      $calls << [:watch, options]
+      $processed_build
+    end
+  end
 end
 module SharedValues
   MATCH_PROVISIONING_PROFILE_MAPPING = :profiles
@@ -21,6 +28,7 @@ module Spaceship
       def self.create(name:, platform:, identifier:) = $app_ids << identifier
     end
     class App
+      def id = 'store-app'
       def self.find(identifier)
         $seen_identifier = identifier
         new
@@ -39,6 +47,9 @@ def platform(name)
   yield
 end
 def desc(_text); end
+def sleep(_seconds)
+  $store_version.app_version_state = $next_state
+end
 def lane(name, &block) = ($lanes ||= {})[[$platform, name]] = block
 
 def sh(*args)
@@ -320,6 +331,39 @@ Dir.mktmpdir('production-lane-test-') do |directory|
     $existing_build = false
     $store_version = nil
     $reject_capture = false
+    # The first subscription needs a joint web submission. Only a submitted
+    # version with the planned build may advance to release publication.
+    path = File.join(directory, 'releases/pitchperfect/release.json')
+    plan = JSON.parse(File.read(path))
+    plan['platforms']['ios']['version'] = '3.3.0'
+    File.write(path, JSON.generate(plan))
+    $processed_build = Struct.new(:id, :app_version, :version, :uses_non_exempt_encryption)
+                             .new('processed', '3.3.0', '1800000000', nil)
+    def $processed_build.update(attributes:) = $calls << [:compliance, attributes]
+    $store_version = Struct.new(:app_version_state, :build).new('PREPARE_FOR_SUBMISSION', nil)
+    def $store_version.select_build(build_id:)
+      $calls << [:select, build_id]
+      self.build = $processed_build
+    end
+    $calls = []
+    $next_state = 'READY_FOR_REVIEW'
+    begin
+      $lanes.fetch([:ios, :deploy_production]).call(app: 'pitchperfect')
+      raise 'Published before web submission'
+    rescue RuntimeError => error
+      raise unless error.message.include?('with Remove Ads')
+    end
+    assert(!$calls.assoc(:upload_ios).last[:submit_for_review], 'Submitted app without subscription')
+    assert($calls.assoc(:watch).last[:build_version] == '1800000000', 'Watching wrong build')
+    assert($calls.assoc(:compliance).last == {usesNonExemptEncryption: false}, 'Missing export declaration')
+    assert($calls.assoc(:select).last == 'processed', 'Missing build selection')
+    $store_version.app_version_state = 'PREPARE_FOR_SUBMISSION'
+    $next_state = 'WAITING_FOR_REVIEW'
+    $lanes.fetch([:ios, :deploy_production]).call(app: 'pitchperfect')
+    $calls = []
+    $lanes.fetch([:ios, :deploy_production]).call(app: 'pitchperfect')
+    assert(!$calls.assoc(:upload_ios), 'Resubmitted after web submission')
+    $store_version = nil
     ENV['XCODE_CAS_PATH'] = '/tmp/xcode-cas'
     ENV['XCODE_SOURCE_PACKAGES_PATH'] = '/tmp/SourcePackages'
     ENV['XCODE_SKIP_PACKAGE_RESOLUTION'] = 'true'
