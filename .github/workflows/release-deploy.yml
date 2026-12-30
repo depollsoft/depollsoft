@@ -176,6 +176,9 @@ jobs:
           ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          # Match preview signing. Cold Xcode 27.1 workspaces can take over 24s to load.
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "60"
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: "3"
           XCODE_CAS_PATH: ${{ inputs.platform == 'ios' && format('{0}/iOS/.xcode-cas', github.workspace) || '' }}
           XCODE_SOURCE_PACKAGES_PATH: ${{ inputs.platform == 'ios' && steps.spm_ready.outputs.ready == 'true' && format('{0}/iOS/SourcePackages', github.workspace) || '' }}
           XCODE_SKIP_PACKAGE_RESOLUTION: ${{ inputs.platform == 'ios' && steps.spm_ready.outputs.ready == 'true' && 'true' || 'false' }}
