@@ -384,7 +384,7 @@ final class TagMasterPolishUITests: TagMasterUITestCase {
     }
 }
 
-/// Uses tag 1809 from the live catalog; a network/catalog failure fails capture.
+/// Uses live favorites from the catalog. A network or catalog failure fails capture.
 final class StoreScreenshotTests: XCTestCase {
     func testCaptureStoreScreenshots() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["STORE_SCREENSHOTS"] == "1")
@@ -438,6 +438,8 @@ final class StoreScreenshotTests: XCTestCase {
             }
         }
         for (title, name) in [("Summary", "05-summary"), ("Details", "06-details"), ("Tracks", "07-tracks"), ("Videos", "08-videos")] {
+            // Tag 122's first video is gone. Use another favorite with live thumbnails.
+            if title == "Videos" { open("1478") }
             let item = app.buttons["page-\(title)"]
             XCTAssertTrue(item.existsOrWait(timeout: 10))
             item.tap()
@@ -453,9 +455,8 @@ final class StoreScreenshotTests: XCTestCase {
                 if transport.label == "Pause" { transport.tap() }
             }
             if title == "Videos" {
-                let videos = app.collectionViews.firstMatch
-                XCTAssertTrue(videos.buttons.firstMatch.existsOrWait(timeout: 30))
-                videos.swipeUp()
+                let videos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Video sung by "))
+                XCTAssertTrue(videos.element(boundBy: 2).existsOrWait(timeout: 30))
                 Thread.sleep(forTimeInterval: 8)
             }
             snap(name)

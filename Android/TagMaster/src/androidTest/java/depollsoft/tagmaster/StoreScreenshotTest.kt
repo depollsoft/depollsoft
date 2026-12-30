@@ -8,7 +8,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -122,6 +121,11 @@ class StoreScreenshotTest {
             }
             check(loaded) { "Live tag 122 did not load; refusing empty store screenshots" }
             for ((page, name) in listOf(0 to "05-summary", 1 to "06-details", 2 to "07-tracks", 3 to "08-videos")) {
+                if (page == 3) {
+                    // Tag 122's first video is gone. Use another favorite with live thumbnails.
+                    main { activity.detail.showTag(1478) }
+                    awaitContent("You Are So Beautiful") { activity.tag?.id == 1478 && !activity.isLoading }
+                }
                 main { activity.detail.page = page }
                 compose.waitForIdle()
                 if (page == 2) {
@@ -144,10 +148,7 @@ class StoreScreenshotTest {
                     if (playing) compose.onNodeWithTag("playPause").performSemanticsAction(SemanticsActions.OnClick)
                 }
                 if (page == 3) {
-                    awaitContent("videos") { count("video:") > 1 }
-                    // The first historical video is no longer available; show the next live submissions.
-                    val second = compose.onAllNodes(tagged("video:"), useUnmergedTree = true).fetchSemanticsNodes()[1]
-                    compose.onNodeWithTag(second.config[SemanticsProperties.TestTag], useUnmergedTree = true).performScrollTo()
+                    awaitContent("videos") { count("video:") >= 3 }
                     Thread.sleep(3000) // Thumbnails arrive from YouTube.
                 }
                 capture(name)
