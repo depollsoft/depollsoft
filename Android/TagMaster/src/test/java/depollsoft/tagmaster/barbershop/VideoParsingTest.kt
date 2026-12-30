@@ -13,6 +13,15 @@ class VideoParsingTest {
     }
 
     @Test
+    fun decodesAccidentalsInVideoKeys() {
+        val video = Video()
+        video.sungKey = "Major:E&#9837;"
+        assertEquals("Major:E♭", video.sungKey)
+        video.sungKey = "Minor:F&#9839;"
+        assertEquals("Minor:F♯", video.sungKey)
+    }
+
+    @Test
     fun parses_video_from_xml() {
         val xml = elem("video")
         xml.elements.add(elem("id", "42"))

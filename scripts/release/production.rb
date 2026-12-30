@@ -77,9 +77,17 @@ platform :ios do
     identifier = config.fetch('bundle_id')
     store_app = Spaceship::ConnectAPI::App.find(identifier)
     UI.user_error!("App Store Connect app missing: #{identifier}") unless store_app
-    store_version = store_app.get_app_store_versions(
-      filter: {versionString: version.fetch('version'), platform: 'IOS'}, includes: 'build',
-    ).first
+    lookup_version = lambda do
+      store_app.get_app_store_versions(
+        filter: {versionString: version.fetch('version'), platform: 'IOS'}, includes: 'build',
+      ).first
+    end
+    store_version = lookup_version.call
+    # Apple requires the first subscription and its group in the same web
+    # submission as the app. Deliver submits only the app and rejects other items.
+    first_subscription = config['first_subscription_version'] == version.fetch('version')
+    web_step = "Submit #{app} #{version.fetch('version')} build #{version.fetch('build')} with Remove Ads " \
+               "and its subscription group in App Store Connect, then rerun failed jobs."
     submitted_states = %w[WAITING_FOR_REVIEW IN_REVIEW ACCEPTED PENDING_APPLE_RELEASE
                           PENDING_DEVELOPER_RELEASE PROCESSING_FOR_DISTRIBUTION READY_FOR_DISTRIBUTION]
     if store_version && submitted_states.include?(store_version.app_version_state)
@@ -88,6 +96,9 @@ platform :ios do
       end
       UI.success("#{app} version #{version.fetch('version')} build #{version.fetch('build')} is already submitted (#{store_version.app_version_state})")
       next
+    end
+    if first_subscription && store_version&.app_version_state == 'READY_FOR_REVIEW'
+      UI.user_error!(web_step)
     end
     existing_build = store_app.get_builds(filter: {version: version.fetch('build').to_s}, includes: 'preReleaseVersion').first
     if existing_build && existing_build.app_version != version.fetch('version')
@@ -160,8 +171,31 @@ platform :ios do
       metadata_path: File.join(assets, 'metadata'), screenshots_path: File.join(assets, 'screenshots'),
       overwrite_screenshots: true, force: true, run_precheck_before_submit: false,
       submission_information: {export_compliance_uses_encryption: false},
-      submit_for_review: true, automatic_release: true,
+      submit_for_review: !first_subscription, automatic_release: true,
     )
+    if first_subscription
+      # With submit_for_review off, Deliver skips build selection and compliance.
+      build = FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+        app_id: store_app.id, platform: 'IOS', app_version: version.fetch('version'),
+        build_version: version.fetch('build').to_s, timeout_duration: 1800,
+        return_spaceship_testflight_build: false,
+      )
+      unless build.app_version == version.fetch('version') && build.version == version.fetch('build').to_s
+        UI.user_error!('Processed build does not match the release plan')
+      end
+      build.update(attributes: {usesNonExemptEncryption: false}) if build.uses_non_exempt_encryption.nil?
+      lookup_version.call.select_build(build_id: build.id)
+      UI.important(web_step)
+      # Allow time to submit in the browser. Never publish a record for an upload alone.
+      20.times do
+        sleep 30
+        store_version = lookup_version.call
+        break if submitted_states.include?(store_version.app_version_state)
+      end
+      unless submitted_states.include?(store_version.app_version_state) && store_version.build&.version == build.version
+        UI.user_error!(web_step)
+      end
+    end
   end
 end
 

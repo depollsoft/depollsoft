@@ -2,13 +2,18 @@
   "schema": 1,
   "app": "pitchperfect",
   "platforms": {
+    "ios": {
+      "version": "3.3.0",
+      "build": 1798620275
+    },
     "android": {
-      "version": "5.2.3",
-      "build": 1791237281
+      "version": "5.2.4",
+      "build": 1798620275
     }
   },
-  "notes": "Fixes crashes when audio cannot start. Notes that could not sound no longer stay highlighted, so you can press them to try again. The Wear OS app now shows the Pitch Perfect icon on a black screen while it opens. Pitch Perfect may occasionally invite you to rate it, only while nothing is playing.",
+  "notes": "Rename a set list on one device without losing song edits made on another.\n\nOn iOS, play notes and chords on Apple Watch, even without your iPhone nearby. On a half-open iPhone Duo, see the pitch readout above the notes. You can also remove banner ads with an optional subscription in Settings.\n\nOn Android, fixes a problem that could silence instrument sounds until you restarted the app.",
   "since": {
-    "android": "274e60e54d215303691322ece881a15d9c7e5764"
+    "ios": "274e60e54d215303691322ece881a15d9c7e5764",
+    "android": "fac3c266d8c8f05e48bc131f3f7c207c2e209724"
   }
 }

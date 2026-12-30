@@ -384,7 +384,7 @@ final class TagMasterPolishUITests: TagMasterUITestCase {
     }
 }
 
-/// Uses tag 1809 from the live catalog; a network/catalog failure fails capture.
+/// Uses live favorites from the catalog. A network or catalog failure fails capture.
 final class StoreScreenshotTests: XCTestCase {
     func testCaptureStoreScreenshots() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["STORE_SCREENSHOTS"] == "1")
@@ -426,18 +426,7 @@ final class StoreScreenshotTests: XCTestCase {
             waitForExpectations(timeout: 90)
             XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 10))
         }
-        // These are real catalog entries, saved only in this disposable simulator.
-        for id in ["669", "1478", "122"] {
-            open(id)
-            if app.navigationBars.buttons["Add Favorite"].exists {
-                app.navigationBars.buttons["Add Favorite"].tap()
-            } else if app.navigationBars.buttons["Favorite and Teachable options"].exists {
-                app.navigationBars.buttons["Favorite and Teachable options"].tap()
-                if app.buttons["Add Favorite"].exists { app.buttons["Add Favorite"].tap() }
-                else { app.buttons["Cancel"].tap() }
-            }
-        }
-        for (title, name) in [("Summary", "05-summary"), ("Details", "06-details"), ("Tracks", "07-tracks"), ("Videos", "08-videos")] {
+        func capturePage(_ title: String, _ name: String) {
             let item = app.buttons["page-\(title)"]
             XCTAssertTrue(item.existsOrWait(timeout: 10))
             item.tap()
@@ -453,17 +442,33 @@ final class StoreScreenshotTests: XCTestCase {
                 if transport.label == "Pause" { transport.tap() }
             }
             if title == "Videos" {
-                let videos = app.collectionViews.firstMatch
-                XCTAssertTrue(videos.buttons.firstMatch.existsOrWait(timeout: 30))
-                videos.swipeUp()
+                let videos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Video sung by "))
+                XCTAssertTrue(videos.element(boundBy: 2).existsOrWait(timeout: 30))
                 Thread.sleep(forTimeInterval: 8)
             }
             snap(name)
         }
+        // These are real catalog entries, saved only in this disposable simulator.
+        for id in ["669", "1478", "122"] {
+            open(id)
+            if app.navigationBars.buttons["Add Favorite"].exists {
+                app.navigationBars.buttons["Add Favorite"].tap()
+            } else if app.navigationBars.buttons["Favorite and Teachable options"].exists {
+                app.navigationBars.buttons["Favorite and Teachable options"].tap()
+                if app.buttons["Add Favorite"].exists { app.buttons["Add Favorite"].tap() }
+                else { app.buttons["Cancel"].tap() }
+            }
+            // Tag 122's first video is gone. Capture 1478 while saving it,
+            // before a cached reopen can lose the iPhone back indicator.
+            if id == "1478" { capturePage("Videos", "08-videos") }
+        }
+        capturePage("Summary", "05-summary")
+        capturePage("Details", "06-details")
+        capturePage("Tracks", "07-tracks")
         home()
         XCTAssertTrue(app.staticTexts["Cheer Up, Charlie"].existsOrWait(timeout: 60))
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // Keep home distinct from the detail-only scenes, which use tag 122.
+            // Keep home distinct from the detail-only scenes.
             app.staticTexts["Their Hearts Were Full Of Spring"].tap()
             XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 30))
         }

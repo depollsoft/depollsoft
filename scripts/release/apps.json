@@ -6,9 +6,10 @@
     "wear": {
       "module": "PitchPerfectWear",
       "track": "wear:production",
-      "notes": "Shows the Pitch Perfect icon on a black screen while the app opens. Fixes crashes when your watch cannot start audio playback. Notes that could not sound no longer stay highlighted, so you can press them to try again."
+      "notes": "Improves note playback on Wear OS. If the audio buffer runs low, the pitch pipe can resume playing without restarting the app."
     },
     "ios_scheme": "pitchperfectUITests",
+    "first_subscription_version": "3.3.0",
     "scenes": [
       "01-pitch-pipe",
       "02-notes",

@@ -8,6 +8,9 @@ class Video {
     var id: Int = 0
     var description: String? = null
     var sungKey: String? = null
+        // Some catalog entries still contain numeric entities after XML decoding.
+        // Decode on read so previously cached performances also show the right key.
+        get() = field?.replace("&#9837;", "♭")?.replace("&#9839;", "♯")
     var isMultitrack: Boolean = false
     var youTubeCode: String? = null
     var sungBy: String? = null
