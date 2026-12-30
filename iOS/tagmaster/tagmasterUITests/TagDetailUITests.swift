@@ -438,8 +438,15 @@ final class StoreScreenshotTests: XCTestCase {
             }
         }
         for (title, name) in [("Summary", "05-summary"), ("Details", "06-details"), ("Tracks", "07-tracks"), ("Videos", "08-videos")] {
-            // Tag 122's first video is gone. Use another favorite with live thumbnails.
-            if title == "Videos" { open("1478") }
+            if title == "Videos" {
+                // Tag 122's first video is gone. Tap a saved row directly so the
+                // Open Tag alert doesn't overlap the cached tag's navigation push.
+                home()
+                let favorite = app.staticTexts["You Are So Beautiful"].firstMatch
+                XCTAssertTrue(favorite.waitUntilHittable(timeout: 30))
+                favorite.tap()
+                XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 30))
+            }
             let item = app.buttons["page-\(title)"]
             XCTAssertTrue(item.existsOrWait(timeout: 10))
             item.tap()
@@ -464,7 +471,7 @@ final class StoreScreenshotTests: XCTestCase {
         home()
         XCTAssertTrue(app.staticTexts["Cheer Up, Charlie"].existsOrWait(timeout: 60))
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // Keep home distinct from the detail-only scenes, which use tag 122.
+            // Keep home distinct from the detail-only scenes.
             app.staticTexts["Their Hearts Were Full Of Spring"].tap()
             XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 30))
         }
