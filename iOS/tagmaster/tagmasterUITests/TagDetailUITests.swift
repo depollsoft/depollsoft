@@ -426,27 +426,7 @@ final class StoreScreenshotTests: XCTestCase {
             waitForExpectations(timeout: 90)
             XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 10))
         }
-        // These are real catalog entries, saved only in this disposable simulator.
-        for id in ["669", "1478", "122"] {
-            open(id)
-            if app.navigationBars.buttons["Add Favorite"].exists {
-                app.navigationBars.buttons["Add Favorite"].tap()
-            } else if app.navigationBars.buttons["Favorite and Teachable options"].exists {
-                app.navigationBars.buttons["Favorite and Teachable options"].tap()
-                if app.buttons["Add Favorite"].exists { app.buttons["Add Favorite"].tap() }
-                else { app.buttons["Cancel"].tap() }
-            }
-        }
-        for (title, name) in [("Summary", "05-summary"), ("Details", "06-details"), ("Tracks", "07-tracks"), ("Videos", "08-videos")] {
-            if title == "Videos" {
-                // Tag 122's first video is gone. Tap a saved row directly so the
-                // Open Tag alert doesn't overlap the cached tag's navigation push.
-                home()
-                let favorite = app.staticTexts["You Are So Beautiful"].firstMatch
-                XCTAssertTrue(favorite.waitUntilHittable(timeout: 30))
-                favorite.tap()
-                XCTAssertTrue(app.buttons["Rate tag"].existsOrWait(timeout: 30))
-            }
+        func capturePage(_ title: String, _ name: String) {
             let item = app.buttons["page-\(title)"]
             XCTAssertTrue(item.existsOrWait(timeout: 10))
             item.tap()
@@ -468,6 +448,23 @@ final class StoreScreenshotTests: XCTestCase {
             }
             snap(name)
         }
+        // These are real catalog entries, saved only in this disposable simulator.
+        for id in ["669", "1478", "122"] {
+            open(id)
+            if app.navigationBars.buttons["Add Favorite"].exists {
+                app.navigationBars.buttons["Add Favorite"].tap()
+            } else if app.navigationBars.buttons["Favorite and Teachable options"].exists {
+                app.navigationBars.buttons["Favorite and Teachable options"].tap()
+                if app.buttons["Add Favorite"].exists { app.buttons["Add Favorite"].tap() }
+                else { app.buttons["Cancel"].tap() }
+            }
+            // Tag 122's first video is gone. Capture 1478 while saving it,
+            // before a cached reopen can lose the iPhone back indicator.
+            if id == "1478" { capturePage("Videos", "08-videos") }
+        }
+        capturePage("Summary", "05-summary")
+        capturePage("Details", "06-details")
+        capturePage("Tracks", "07-tracks")
         home()
         XCTAssertTrue(app.staticTexts["Cheer Up, Charlie"].existsOrWait(timeout: 60))
         if UIDevice.current.userInterfaceIdiom == .pad {
