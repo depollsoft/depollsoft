@@ -7,6 +7,10 @@ module UI
   def self.user_error!(message) = raise(message)
   def self.success(_message); end
 end
+# Files loaded with require see only FastlaneCore::UI; a bare UI is a NameError there.
+module FastlaneCore
+  UI = ::UI
+end
 module SharedValues
   MATCH_PROVISIONING_PROFILE_MAPPING = :profiles
 end

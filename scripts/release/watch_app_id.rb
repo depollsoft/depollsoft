@@ -10,5 +10,5 @@ def ensure_watch_app_id(app_identifier)
   return if Spaceship::ConnectAPI::BundleId.find(identifier)
 
   Spaceship::ConnectAPI::BundleId.create(name: 'Pitch Perfect Watch App', platform: 'IOS', identifier: identifier)
-  UI.success("Registered the watch app's App ID: #{identifier}")
+  FastlaneCore::UI.success("Registered the watch app's App ID: #{identifier}")
 end

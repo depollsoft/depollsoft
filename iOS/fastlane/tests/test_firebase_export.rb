@@ -11,6 +11,10 @@ module UI
   def self.success(_message); end
   def self.important(_message); end
 end
+# Files loaded with require see only FastlaneCore::UI; a bare UI is a NameError there.
+module FastlaneCore
+  UI = ::UI
+end
 module Spaceship
   module ConnectAPI
     module BundleId
