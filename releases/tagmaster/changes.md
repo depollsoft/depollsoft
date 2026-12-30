@@ -1,5 +1,7 @@
 ## ios: 274e60e54d215303691322ece881a15d9c7e5764..HEAD
 
+d996dd52 Tag Master: show video keys correctly and capture live thumbnails
+c2daad47 release: prepare Pitch Perfect and Tag Master for both stores
 2968c21b depolllib: free property lists and boxed value buffers (#113)
 c9508880 Tag Master iOS: prevent a second deletion after list confirmation (#131)
 b72d1e6d Tag Master: keep retries and Undo tied to the right data (#132)
@@ -21,6 +23,8 @@ c9547998 CI cache hygiene, release-assets reuse, matrix Android preview, and fas
 
 ## android: 274e60e54d215303691322ece881a15d9c7e5764..HEAD
 
+d996dd52 Tag Master: show video keys correctly and capture live thumbnails
+c2daad47 release: prepare Pitch Perfect and Tag Master for both stores
 2968c21b depolllib: free property lists and boxed value buffers (#113)
 c9508880 Tag Master iOS: prevent a second deletion after list confirmation (#131)
 b72d1e6d Tag Master: keep retries and Undo tied to the right data (#132)

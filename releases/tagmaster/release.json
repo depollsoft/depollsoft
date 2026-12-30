@@ -11,7 +11,7 @@
       "build": 1798620275
     }
   },
-  "notes": "The pitch button now recognizes sharp and flat symbols in more key names. Undo keeps later list edits and no longer restores tags after you switch accounts.\n\nOn iOS, stand your iPhone Duo half open to see lyrics above the playback controls. Switching tags now keeps an earlier sheet music request from opening over the new tag.\n\nOn Android, you can retry a rating if the catalog sends an empty reply.",
+  "notes": "The pitch button now recognizes sharp and flat symbols in more key names. Undo keeps later list edits and no longer restores tags after you switch accounts.\n\nOn iOS, stand your iPhone Duo half open to see lyrics above the playback controls. Switching tags now keeps an earlier sheet music request from opening over the new tag.\n\nOn Android, video keys now show sharps and flats correctly. You can retry a rating if the catalog sends an empty reply.",
   "since": {
     "ios": "274e60e54d215303691322ece881a15d9c7e5764",
     "android": "274e60e54d215303691322ece881a15d9c7e5764"
