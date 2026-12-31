@@ -213,6 +213,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: |
+            Android
+            scripts/ci
+            shared
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
@@ -324,6 +328,10 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: |
+            iOS
+            scripts/ci
+            shared
 
       - name: Select Xcode
         run: |
